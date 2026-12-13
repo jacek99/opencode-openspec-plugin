@@ -1,0 +1,15 @@
+name: opencode-openspec-plugin.chore-1-openspec-init
+version: 1.0.0
+description: APM project for opencode-openspec-plugin.chore-1-openspec-init
+# Which agent platforms to deploy to.
+# Resolution order: --target flag > this field > 'apm config set target'
+# > auto-detect from filesystem.
+# Accepted values: agent-skills, antigravity, claude, codex, copilot, cursor, gemini, grok-bot, grok-build, hermes, kiro, opencode, pi, windsurf
+targets:
+  - opencode
+dependencies:
+  apm:
+    - DietrichGebert/ponytail
+  mcp: []
+includes: auto
+scripts: {}
