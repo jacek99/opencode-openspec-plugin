@@ -12,9 +12,6 @@ dependencies:
   apm:
     - mattpocock/skills
     - JuliusBrussee/caveman
-    - git: aeondave/malskill
-      skills:
-        - opencode-plugin-creator
   mcp: []
 includes: auto
 scripts: {}

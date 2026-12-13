@@ -32,8 +32,7 @@ Other tools used during development: OpenCode, the OpenSpec CLI (`>= 2.0.0`), No
 
 ## Bundled agent skills (via apm)
 
-Three packages ship with the repo out of the box (see `apm.yml`), each pinned in `apm.lock.yaml`:
+Two packages ship with the repo out of the box (see `apm.yml`), each pinned in `apm.lock.yaml`:
 
 - **[mattpocock/skills](https://github.com/mattpocock/skills)** — software delivery workflow skills straight from Matt Pocock's `.agents` directory: planning maps (wayfinder), requirement grilling, research, prototyping, TDD, code review, domain modeling.
 - **[JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman)** — token-efficiency modes and lean engineering discipline for coding agents: the caveman output-compression family, the cavecrew subagents, and skills like lean-build, safe-refactor and verify-and-stop.
-- **[aeondave/malskill](https://github.com/aeondave/malskill)** — a large multi-domain skill collection; this repo subscribes to a single skill from it: `opencode-plugin-creator` (OpenCode plugin scaffolding, templates and API references).
