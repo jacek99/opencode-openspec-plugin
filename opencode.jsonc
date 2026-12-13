@@ -1,14 +1,14 @@
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "code-review-graph": {
-      "type": "local",
-      "command": [
-        "uvx",
-        "code-review-graph",
-        "serve",
-        "--repo",
-        "/home/jacek/src/opencode-openspec-plugin.chore-init"
-      ]
+    "servers": {
+      "code-review-graph": {
+        "type": "local",
+        // legacy: code-review-graph (MCP Python SDK) speaks <= 2025-11-25; skips the 2026-07-28 probe
+        "protocol": "legacy",
+        // no --repo: auto-detect from cwd, so each parallel worktree serves its own graph
+        "command": ["uvx", "code-review-graph", "serve"]
+      }
     }
   }
 }
