@@ -2,8 +2,9 @@
 
 OpenCode OpenSpec status plugin
 
-## Ponytail skills (installed with apm)
+## apm-managed skills
 
+- [ponytail](https://github.com/DietrichGebert/ponytail) — lazy senior dev mode: the smallest change that fully solves the task (pack of 7 skills, incl. `ponytail-review` and `ponytail-audit`); deployed to `.agents/skills/` via [apm](https://github.com/microsoft/apm) — run `apm install` to restore. |
 The [ponytail](https://github.com/DietrichGebert/ponytail) skill pack is managed
 as an [APM](https://github.com/microsoft/apm) dependency for the `opencode` target: `apm.yml`
 declares it (`DietrichGebert/ponytail`), `apm.lock.yaml` pins the exact commit
