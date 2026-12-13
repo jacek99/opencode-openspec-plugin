@@ -1,0 +1,62 @@
+schema: spec-driven
+skillsScope: project
+
+context: |
+  Project: opencode-openspec-plugin — an OpenCode TUI plugin that surfaces OpenSpec
+  proposals natively in the OpenCode UI: a collapsible sidebar panel listing active
+  (non-archived) proposals, a most-current marker (newest lastModified), per-proposal
+  state (Explore / Propose / Apply), an X/Y task progress bar (yellow while in
+  progress, green when ready to archive), a status-bar fallback when the sidebar is
+  collapsed, and an overview page opened by a manual command. The UI is read-only:
+  no write or archive actions from it.
+
+  Domain: developer tooling bridging the OpenCode coding agent and spec-driven
+  development with OpenSpec.
+
+  Tech stack (settled — constrain every artifact):
+  - TypeScript plugin for OpenCode v2.5.x: server part via @opencode/plugin, TUI part
+    via @opencode/plugin/tui (SolidJS + OpenTUI); sidebar via ui.slot
+    "sidebar.content", footer via "home.footer.status".
+  - Data: shell out to the openspec CLI (>= 2.0.0) — `openspec list --json` joined
+    with `openspec status --all --json` on name/changeName; no markdown parsing.
+    State ladder and error envelopes are settled in docs/MVP.md.
+  - Refresh: poll every 10 s (OpenCode has no file-content events).
+  - Tests: bun test over fixture CLI JSON. Local install (.opencode/plugins/);
+    npm publish deferred.
+  Sources: docs/PRD.md, docs/MVP.md, research/opencode-plugin-api.md (branch
+  chore/init); research/openspec-cli-2.0.0-contracts.md (branch
+  research/verify-openspec-cli).
+
+  Design questions: in the explore (openspec-explore) and propose (openspec-propose)
+  phases, ALL design questions must be driven by the grilling skill
+  (.agents/skills/grilling): interview the user relentlessly, map the design tree,
+  ask each round's frontier as numbered questions with a recommended answer, and wait
+  for the user's answers before the next round. Never settle a design decision by
+  agent assumption — every open design question goes to the user through grilling,
+  and artifacts record the answers it produced.
+
+rules:
+  proposal:
+    - >-
+      Drive all design questions through the grilling skill
+      (.agents/skills/grilling): ask each round's frontier as numbered questions
+      with a recommended answer and wait for the user's answers between rounds;
+      never settle a design decision by agent assumption. Record the answers
+      grilling produced in the proposal.
+  design:
+    - >-
+      Same as the proposal: all design questions go through the grilling skill
+      (.agents/skills/grilling), never agent assumption.
+    - >-
+      Create the design doc with the ponytail skills (.agents/skills/ponytail)
+      active to prevent duplicate implementation: design the smallest change
+      that fully works and reuse what already exists — the codebase's own
+      helpers and patterns, @opencode/plugin APIs, OpenTUI primitives, and the
+      openspec CLI — instead of specifying new code that reimplements them.
+  tasks:
+    - >-
+      Always add the final automatic code-review tasks at the end of the task
+      list, in this order: (1) review the finished code via the ponytail-review
+      skill (.agents/skills/ponytail-review); (2) review it via the
+      caveman-review skill (.agents/skills/caveman-review). Any issue found at
+      the end of coding must be addressed before the change is considered done.
