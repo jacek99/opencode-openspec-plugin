@@ -1,6 +1,10 @@
 name: opencode-openspec-plugin.chore-1-openspec-init
 version: 1.0.0
 description: APM project for opencode-openspec-plugin.chore-1-openspec-init
+name: opencode-openspec-plugin
+version: 0.1.0
+description: OpenCode OpenSpec integration plugin
+author: Jacek Furmankiewicz
 # Which agent platforms to deploy to.
 # Resolution order: --target flag > this field > 'apm config set target'
 # > auto-detect from filesystem.
@@ -10,6 +14,8 @@ targets:
 dependencies:
   apm:
     - DietrichGebert/ponytail
+    - mattpocock/skills
+    - JuliusBrussee/caveman
   mcp: []
 includes: auto
 scripts: {}
