@@ -67,6 +67,8 @@ Each slice is one agent session and becomes one GitHub issue linking this docume
 
 ### 1. Plugin scaffold and openspec CLI data layer
 
+Issue: [#12](https://github.com/jacek99/opencode-openspec-plugin/issues/12).
+
 **Scope**: repo scaffold (package.json, tsconfig, entry via `Plugin.define`), local install under `.opencode/plugins/`; `openspecRunner` that spawns both CLI calls (Bun.spawn), joins on `name` ↔ `changeName`, and normalizes into a typed `Proposal[]` model; error-envelope handling per the table above; `bun test` setup with fixture JSON captured from the research doc.
 
 **Acceptance**: unit tests green over fixtures (multi-change, empty, no-root, malformed); plugin loads in OpenCode at an openspec root without errors; README quickstart (local install + `openspec >= 1.11.0 < 3` requirement).
@@ -74,6 +76,8 @@ Each slice is one agent session and becomes one GitHub issue linking this docume
 **Tests**: `bun test` unit over fixture JSON; no UI yet.
 
 ### 2. State model and polling core
+
+Issue: [#11](https://github.com/jacek99/opencode-openspec-plugin/issues/11).
 
 **Scope**: `deriveState()` implementing the ladder + most-current index; a 10 s poller (`POLL_INTERVAL_MS`) with a dirty-check (skip notify when CLI output unchanged) feeding a tiny store that UI slots subscribe to.
 
@@ -83,6 +87,8 @@ Each slice is one agent session and becomes one GitHub issue linking this docume
 
 ### 3. Sidebar panel: proposals list
 
+Issue: [#13](https://github.com/jacek99/opencode-openspec-plugin/issues/13).
+
 **Scope**: persistent sidebar via `context.ui.slot({ append: "sidebar.content" })`; rows: most-current marker (`▸`) + name, state label, colored X/Y bar; collapse/expand toggle (command `OpenSpec: Toggle Sidebar`, plugin-owned state, session-only); empty state row.
 
 **Acceptance**: manual checklist — at a scratch openspec root, rows match `openspec list`; marker on newest; colors per ladder; toggle collapses/expands; empty state with no changes.
@@ -90,6 +96,8 @@ Each slice is one agent session and becomes one GitHub issue linking this docume
 **Tests**: manual checklist (renderer is thin; state logic already unit-tested).
 
 ### 4. Status-bar fallback
+
+Issue: [#9](https://github.com/jacek99/opencode-openspec-plugin/issues/9).
 
 **Scope**: `home.footer.status` slot showing the most-current proposal — `openspec ▸ <name> <X/Y>` — only when the sidebar is collapsed/closed, truncated to available width (~40 cols + ellipsis); hidden for no-root or CLI-error.
 
@@ -99,6 +107,8 @@ Each slice is one agent session and becomes one GitHub issue linking this docume
 
 ### 5. Overview page
 
+Issue: [#10](https://github.com/jacek99/opencode-openspec-plugin/issues/10).
+
 **Scope**: command `OpenSpec: Overview` via `context.keymap.layer` (palette + slash `/openspec`), route via `context.ui.router.register` + `navigate({ type: "plugin" })`; full-page table: name, state, progress bar, `lastModified`, artifact checklist (proposal/specs/tasks; `design` shown dimmed as optional); empty pages for no-changes and not-an-openspec-project.
 
 **Acceptance**: manual checklist — command opens the page from palette and slash; table matches CLI data; artifact checklist correct; graceful empty states.
@@ -106,6 +116,8 @@ Each slice is one agent session and becomes one GitHub issue linking this docume
 **Tests**: manual checklist.
 
 ### 6. Polish, config, and final verification
+
+Issue: [#8](https://github.com/jacek99/opencode-openspec-plugin/issues/8).
 
 **Scope**: extract `POLL_INTERVAL_MS` (and footer width) as named constants; README completed (features, install, requirements, screenshots if cheap); full end-to-end manual pass over all 7 PRD capabilities; edge pass (non-openspec project, CLI unavailable).
 
