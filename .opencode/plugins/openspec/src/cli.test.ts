@@ -15,7 +15,7 @@ describe("initCli", () => {
   test("accepts supported CLI versions", async () => {
     for (const version of ["2.4.1", "1.17.0", "1.11.0"]) {
       const status = await initCli({ exec: stub(version) })
-      expect(status).toEqual({ kind: "ok", version: "9.9.9" })
+      expect(status).toEqual({ kind: "ok", version })
       expect(cliStatus()).toEqual({ kind: "ok", version })
     }
   })
