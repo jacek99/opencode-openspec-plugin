@@ -8,7 +8,7 @@ Researched facts that constrain the design (see research answers recorded in thi
 
 - bun emits JUnit XML: `bun test --reporter=junit --reporter-outfile=./bun.xml`. Console output still prints, and bun auto-emits GitHub Actions annotations on failure with no configuration.
 - GitHub Actions has **no native test-results/JUnit display** (checked Dec 2026); a report panel requires a third-party action.
-- `dorny/test-reporter` (v3.3.1, actively maintained) consumes bun's XML via reporter `java-junit`, posts a Check Run with the summary, annotates failures, and needs `checks: write`. Its direct-file setup does not run on fork PRs (read-only token).
+- `dorny/test-reporter` (v3.3.1, actively maintained) consumes bun's XML via reporter `java-junit`, posts a report to the Actions run summary page, annotates failures, and needs `checks: write`. Its direct-file setup does not run on fork PRs (read-only token).
 - `jdx/mise-action` (v5) reads `mise.toml`, runs `mise install`, and exports PATH so later steps can run `mise exec -- bun ...`.
 
 ## Goals / Non-Goals
@@ -41,7 +41,7 @@ Researched facts that constrain the design (see research answers recorded in thi
    6. `dorny/test-reporter@v3` with `if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}`, `name: Bun Tests`, `path: .opencode/plugins/openspec/bun.xml` (repo-root relative: `working-directory` affects only `run` steps, not `uses:` steps), `reporter: java-junit`. The `outcome` guard keeps the reporter from erroring on a missing XML when typecheck failed before tests could run.
    - Top-level permissions: `contents: read`, `actions: read`, `checks: write` (dorny's documented minimum).
 
-4. **Report mechanism: bun JUnit XML + dorny consuming it directly in the same job** (grilling Q4, answer "a"). Bun's console output still prints in the log, bun's automatic failure annotations still fire, and dorny adds the Check Run summary with per-test failure details — together they satisfy the "report with a summary and failure details" requirement.
+4. **Report mechanism: bun JUnit XML + dorny consuming it directly in the same job** (grilling Q4, answer "a"). Bun's console output still prints in the log, bun's automatic failure annotations still fire, and dorny adds a "Bun Tests" report with per-test failure details on the run's summary page — together they satisfy the "report with a summary and failure details" requirement. Verified live on the first run: dorny v3's default `use-actions-summary: true` posts to the Actions run summary page; no separate check run is created.
    - *Alt:* two-workflow fork-safe setup — rejected (Decision 1).
    - *Alt:* no third-party action, console only — rejected; no aggregated summary panel.
 
