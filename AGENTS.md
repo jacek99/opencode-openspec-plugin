@@ -8,6 +8,14 @@ Run `code-review-graph build` (full index rebuild):
 The hooks only update the graph incrementally on edits; a rebuild at these
 boundaries guarantees a complete index before spec work reads it.
 
+## Grilling: one question at a time
+
+When openspec/config.yaml routes design questions through the grilling skill
+(explore and propose phases), ask the user ONE question per message — never a
+batched round. Each message presents the question and its recommended answer,
+then waits for the reply before asking the next question. Batch multiple
+questions into one round only when the user explicitly asks for a batch.
+
 <!-- code-review-graph MCP tools -->
 ## MCP Tools: code-review-graph
 

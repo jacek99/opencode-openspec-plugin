@@ -60,3 +60,10 @@ rules:
       skill (.agents/skills/ponytail-review); (2) review it via the
       caveman-review skill (.agents/skills/caveman-review). Any issue found at
       the end of coding must be addressed before the change is considered done.
+operations:
+  apply:
+    guidance:
+      - >-
+        Use the typescript skill (.agents/skills/typescript) for all
+        TypeScript code generation: load it before writing any TypeScript
+        code and follow it for implementation, tests and fixtures.
