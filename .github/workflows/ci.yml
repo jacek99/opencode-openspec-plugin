@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .opencode/plugins/openspec
+    steps:
+      - uses: actions/checkout@v6
+      - uses: jdx/mise-action@v5
+      - run: mise exec -- bun install
+      - run: mise exec -- bunx tsc --noEmit
+      - id: tests
+        run: mise exec -- bun test --reporter=junit --reporter-outfile=./bun.xml
+      - name: Test Report
+        uses: dorny/test-reporter@v3
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        with:
+          name: Bun Tests
+          path: .opencode/plugins/openspec/bun.xml
+          reporter: java-junit
