@@ -66,10 +66,17 @@ All settled through grilling; alternatives recorded.
    session is cli-unavailable (matches the union; CLI present but
    unsupported is still "unavailable" to the UI). OpenCode re-runs plugin
    init on config/plugin reload, which re-probes — the "once per session"
-   semantics come free. The probe result is logged once at init so the
-   manual check — and the `/reload` re-probe — is observable. *Alt*: behavioral inference from JSON shape —
-   rejected: couples version logic to the data path and breaks if either
-   CLI tweaks output.
+   semantics come free. The plugin is an Effect plugin
+   (`Plugin.define({ id, effect })` from `@opencode/plugin/effect`) so the
+   one-line probe result is logged via `Effect.logInfo` into the server log
+   (`--print-logs` stderr, `~/.local/share/opencode/log/opencode.log`) —
+   the init line and the `/reload` re-probe are observable there. *Alt*:
+   behavioral inference from JSON shape — rejected: couples version logic
+   to the data path and breaks if either CLI tweaks output. *Alt*:
+   Promise-plugin `setup` with `console.log` — rejected: falsified live on
+   OpenCode 2.5.1, the host never surfaces Promise-plugin stdout
+   (standalone runs pipe the child's stdout to RPC; the background service
+   writes stdout to /dev/null).
 
 6. **Proposal model**: per spec — `name`, `lastModified`,
    `completedTasks`, `totalTasks`, `taskStatus`, `artifacts[{id,status}]`
@@ -84,7 +91,7 @@ All settled through grilling; alternatives recorded.
    checked-in fixture files; survey: tavily-ai/skills,
    ameshkov/opencode-agent-plugins, OpenCode's own `plugin/test/host.test.ts`).
 
-8. **Dev bun**: `mise.toml` via `mise use bun@latest` — bun is not on PATH
+8. **Dev bun**: `mise.toml` with an exact pin (`mise use bun@1.4.5`) — bun is not on PATH
    anywhere in this environment; mise is already the tool manager. Runtime
    bun stays OpenCode's embedded one, so the pin affects only `bun test`.
    *Alt*: README "install bun yourself" — rejected: unreproducible, and this
