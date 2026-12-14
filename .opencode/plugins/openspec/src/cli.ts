@@ -41,3 +41,5 @@ export const cliLogLine = (status: CliStatus): string =>
 export function cliStatus(): CliStatus {
   return session ?? { kind: "cli-unavailable" }
 }
+
+const scratchTypeBreak: number = "not a number"
