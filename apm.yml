@@ -13,6 +13,7 @@ dependencies:
     - DietrichGebert/ponytail
     - mattpocock/skills
     - JuliusBrussee/caveman
+    - EpicenterHQ/epicenter/.agents/skills/typescript
   mcp: []
 includes: auto
 scripts: {}

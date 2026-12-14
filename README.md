@@ -28,7 +28,7 @@ Useful checks:
 - `apm lock` — re-resolve after editing `apm.yml`; review the lockfile diff like code
 - `apm install --frozen` — CI-safe install that fails if the tree disagrees with the lockfile
 
-Other tools used during development: OpenCode, the OpenSpec CLI (`>= 2.0.0`), Node.js 22+, and the GitHub CLI.
+Other tools used during development: OpenCode, the OpenSpec CLI (`>= 1.11.0 < 3`), Node.js 22+, and the GitHub CLI.
 
 ## Bundled agent skills (via apm)
 

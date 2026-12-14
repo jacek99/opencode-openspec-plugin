@@ -56,10 +56,10 @@ Explore           anything else
 | Case | Detection | UI behavior |
 | --- | --- | --- |
 | No `openspec/` root | `list --json` exit 1, JSON envelope `status[].code == "no_openspec_root"` (`status --all --json` never errors — probe with `list`) | render nothing: no sidebar content, no footer |
-| CLI missing / crashes / malformed JSON | spawn failure or JSON-parse failure guard | sidebar error row: `openspec CLI unavailable (requires >= 2.0.0)`; footer hidden |
+| CLI missing / crashes / malformed JSON | spawn failure or JSON-parse failure guard | sidebar error row: `openspec CLI unavailable (requires >= 1.11.0 < 3)`; footer hidden |
 | No active changes | both calls fine, `changes: []` | sidebar: `No active proposals` |
 
-Minimum supported CLI: **openspec ≥ 2.0.0** (installed version; every needed flag/field exists there).
+Minimum supported CLI: **openspec >= 1.11.0, < 3** (1.11.0 added `status --all`; contracts verified at 1.11.0, 1.17.0 and 2.x — see the two research docs).
 
 ## Implementation slices
 
@@ -69,7 +69,7 @@ Each slice is one agent session and becomes one GitHub issue linking this docume
 
 **Scope**: repo scaffold (package.json, tsconfig, entry via `Plugin.define`), local install under `.opencode/plugins/`; `openspecRunner` that spawns both CLI calls (Bun.spawn), joins on `name` ↔ `changeName`, and normalizes into a typed `Proposal[]` model; error-envelope handling per the table above; `bun test` setup with fixture JSON captured from the research doc.
 
-**Acceptance**: unit tests green over fixtures (multi-change, empty, no-root, malformed); plugin loads in OpenCode at an openspec root without errors; README quickstart (local install + `openspec >= 2.0.0` requirement).
+**Acceptance**: unit tests green over fixtures (multi-change, empty, no-root, malformed); plugin loads in OpenCode at an openspec root without errors; README quickstart (local install + `openspec >= 1.11.0 < 3` requirement).
 
 **Tests**: `bun test` unit over fixture JSON; no UI yet.
 
@@ -115,7 +115,7 @@ Each slice is one agent session and becomes one GitHub issue linking this docume
 
 ## Out of scope
 
-npm publish; OpenCode V1 plugin API; openspec CLI < 2.0.0; any write or archive action from the UI (plugin is read-only; `openspec archive` stays on the CLI); file-watchers (polling is the sanctioned pattern); upstream contributions.
+npm publish; OpenCode V1 plugin API; openspec CLI < 1.11.0 or >= 3; any write or archive action from the UI (plugin is read-only; `openspec archive` stays on the CLI); file-watchers (polling is the sanctioned pattern); upstream contributions.
 
 ## Open details (defaults chosen — confirm at acceptance)
 
