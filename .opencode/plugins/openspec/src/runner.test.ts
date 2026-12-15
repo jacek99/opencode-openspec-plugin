@@ -150,6 +150,16 @@ describe("openspecRunner", () => {
     expect(await openspecRunner({ exec })).toEqual({ kind: "no-root" })
   })
 
+  test("passes the project cwd to both CLI spawns", async () => {
+    const seen: (string | undefined)[] = []
+    const exec: Exec = async (args, options) => {
+      seen.push(options?.cwd)
+      return args[0] === "list" ? { stdout: LIST_EMPTY, exitCode: 0 } : { stdout: STATUS_EMPTY_OUTSIDE_ROOT, exitCode: 0 }
+    }
+    expect(await openspecRunner({ exec, cwd: "/tmp/opencode/project" })).toEqual({ kind: "ok", proposals: [] })
+    expect(seen).toEqual(["/tmp/opencode/project", "/tmp/opencode/project"])
+  })
+
   test("empty root is ok with zero proposals", async () => {
     const exec = stubCli(LIST_EMPTY, STATUS_EMPTY_OUTSIDE_ROOT)
     expect(await openspecRunner({ exec })).toEqual({ kind: "ok", proposals: [] })

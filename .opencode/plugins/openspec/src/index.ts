@@ -3,10 +3,13 @@ import { Effect } from "effect"
 import { cliLogLine, initCli } from "./cli.ts"
 import { startPoller } from "./poller.ts"
 import type { PollerHandle } from "./poller.ts"
+import { openspecRunner } from "./runner.ts"
 import { openspecRpc } from "./rpc.ts"
 
+// Transport: Standard Schema validators in rpc.ts (host JSON-schema conversion drops fields).
+
 export default Plugin.define({
-  id: "openspec",
+  id: "opencode-openspec",
   // Effect form: Promise-plugin console.log never reaches the server log (the host swallows plugin
   // stdout), while Effect.logInfo lands in it. Runs at load; OpenCode reload re-runs it.
   effect: (ctx) =>
@@ -30,6 +33,8 @@ export default Plugin.define({
         }),
       )
       poller = startPoller({
+        // The service daemon's cwd is $HOME, not the project — every CLI spawn is pinned to it.
+        fetch: () => openspecRunner({ cwd: ctx.location.directory }),
         // Bridge from the Effect-free poller into the host's RPC stream; fires once per actual change.
         onSnapshot: (snapshot) => void Effect.runFork(registration.events.emit("updated", { snapshot })),
       })

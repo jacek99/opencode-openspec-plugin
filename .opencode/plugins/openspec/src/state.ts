@@ -16,6 +16,16 @@ export type Snapshot =
   | { kind: "no-root" }
   | { kind: "cli-unavailable" }
 
+/** Runtime shape check at the RPC trust boundary, shared by the schema validators (rpc.ts)
+ * and the TUI store: a malformed value must never reach `snapshot.proposals.length`.
+ * Item-level fields are not re-validated — the server is the producer; this guards transport. */
+export function isSnapshot(value: unknown): value is Snapshot {
+  if (typeof value !== "object" || value === null) return false
+  const kind = (value as { kind?: unknown }).kind
+  if (kind === "no-root" || kind === "cli-unavailable") return true
+  return kind === "ok" && Array.isArray((value as { proposals?: unknown }).proposals)
+}
+
 // The ladder reads only proposal/specs/tasks; the design artifact is deliberately ignored (MVP).
 const CORE_ARTIFACTS: readonly string[] = ["proposal", "specs", "tasks"]
 

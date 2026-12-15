@@ -1,7 +1,8 @@
-export type Exec = (args: string[]) => Promise<{ stdout: string; exitCode: number }>
+export type Exec = (args: string[], options?: { cwd?: string }) => Promise<{ stdout: string; exitCode: number }>
 
-export const spawnCli: Exec = async (args) => {
-  const proc = Bun.spawn(["openspec", ...args], { stdout: "pipe", stderr: "ignore" })
+export const spawnCli: Exec = async (args, options) => {
+  // cwd pins the CLI to the requesting project; the service daemon's own cwd is $HOME.
+  const proc = Bun.spawn(["openspec", ...args], { stdout: "pipe", stderr: "ignore", cwd: options?.cwd })
   const stdout = await new Response(proc.stdout).text()
   const exitCode = await proc.exited
   return { stdout, exitCode }

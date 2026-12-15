@@ -1,31 +1,19 @@
 import { Rpc } from "@opencode/schema/rpc"
+import type { StandardSchemaV1 } from "@standard-schema/spec"
+import { isSnapshot, type Snapshot } from "./state.ts"
 
-// JSON Schema literals mirroring the `Snapshot` union from state.ts — the shared boundary the
-// server publishes and the future TUI part (slice 3) subscribes to.
-const proposalViewSchema = {
-  type: "object",
-  properties: {
-    name: { type: "string" },
-    lastModified: { type: "string" },
-    state: { type: "string", enum: ["explore", "propose", "apply", "ready-to-archive"] },
-    completedTasks: { type: "integer" },
-    totalTasks: { type: "integer" },
-    mostCurrent: { type: "boolean" },
+// Standard Schema validators, NOT JSON Schema literals: the host converts JSON Schema to
+// Effect Schema and re-encodes values, which dropped proposal fields on the wire and then
+// stripped the union down to { kind } client-side (observed live). The Standard Schema path
+// runs our validator and passes the value through untouched on both server and client.
+const snapshotSchema: StandardSchemaV1<unknown, Snapshot> = {
+  "~standard": {
+    version: 1,
+    vendor: "openspec",
+    validate: (value: unknown) =>
+      isSnapshot(value) ? { value } : { issues: [{ message: "invalid openspec snapshot" }] },
   },
-  required: ["name", "lastModified", "state", "completedTasks", "totalTasks", "mostCurrent"],
-} as const
-
-const snapshotSchema = {
-  anyOf: [
-    {
-      type: "object",
-      properties: { kind: { const: "ok" }, proposals: { type: "array", items: proposalViewSchema } },
-      required: ["kind", "proposals"],
-    },
-    { type: "object", properties: { kind: { const: "no-root" } }, required: ["kind"] },
-    { type: "object", properties: { kind: { const: "cli-unavailable" } }, required: ["kind"] },
-  ],
-} as const
+}
 
 export const openspecRpc = Rpc.define({
   id: "openspec",
@@ -39,7 +27,18 @@ export const openspecRpc = Rpc.define({
   events: {
     // Emitted once per actual snapshot change.
     updated: {
-      schema: { type: "object", properties: { snapshot: snapshotSchema }, required: ["snapshot"] },
+      schema: {
+        "~standard": {
+          version: 1,
+          vendor: "openspec",
+          validate: (value: unknown) => {
+            const snapshot = (value as { snapshot?: unknown } | null)?.snapshot
+            return isSnapshot(snapshot)
+              ? { value: value as Record<string, unknown> }
+              : { issues: [{ message: "invalid openspec snapshot event" }] }
+          },
+        },
+      },
     },
   },
 })
