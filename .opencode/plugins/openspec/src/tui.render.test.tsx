@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { RGBA } from "@opentui/core"
-import type { JSX } from "solid-js"
-import TuiPlugin, { PanelContent } from "./tui.tsx"
+import { createSignal, Show, type JSX } from "solid-js"
+import TuiPlugin, { FooterContent, PanelContent } from "./tui.tsx"
 
 type Context = Parameters<typeof TuiPlugin.setup>[0]
 import type { ProposalView, Snapshot } from "./state.ts"
@@ -194,9 +194,96 @@ test("every visible text is pinned to a theme token, matching the built-in sideb
   })
 })
 
+async function renderFooter(snapshot: Snapshot, collapsed = true, width = 64) {
+  const t = await testRender(() => FooterContent(snapshot, collapsed, theme), { width, height: 3 })
+  disposers.push(() => t.dispose())
+  await t.renderOnce()
+  return t
+}
+
+describe("FooterContent", () => {
+  test("collapsed shows the most-current proposal: name, then its Apply counter", async () => {
+    const t = await renderFooter(ok([
+      view({ name: "add-ci", mostCurrent: true }),
+      view({ name: "older", state: "propose" }),
+    ]))
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("add-ci 2/7")
+    expect(frame).not.toContain("older")
+  })
+
+  test("the item sits at the right end of the footer row", async () => {
+    const t = await renderFooter(ok([view({ name: "add-ci", mostCurrent: true })]))
+    const raw = t.captureCharFrame().split("\n").find((line) => line.includes("add-ci"))
+    if (!raw) throw new Error("no footer line")
+    // The grown box pads left of the message (quota's justifyContent: flex-end idiom).
+    expect(raw.startsWith(" ")).toBe(true)
+    expect(raw.trimEnd().endsWith("add-ci 2/7")).toBe(true)
+  })
+
+  test("expanded shows no footer item", async () => {
+    const t = await renderFooter(ok([view({ name: "add-ci", mostCurrent: true })]), false)
+    expect(t.captureCharFrame().trim()).toBe("")
+  })
+
+  test("a taskless proposal shows the name with no counter", async () => {
+    const t = await renderFooter(ok([view({ state: "propose", completedTasks: 0, totalTasks: 0 })]))
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("add-ci")
+    expect(frame).not.toContain("2/7")
+  })
+
+  test("a long name truncates with the counter intact", async () => {
+    const t = await renderFooter(ok([view({ name: "x".repeat(38), mostCurrent: true })]))
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("2/7")
+    expect(frame).toContain("…")
+    expect(frame).not.toContain("x".repeat(36))
+  })
+
+  test("zero proposals, no-root, and cli-unavailable render nothing", async () => {
+    for (const snapshot of [ok([]), { kind: "no-root" } as Snapshot, { kind: "cli-unavailable" } as Snapshot]) {
+      const t = await renderFooter(snapshot)
+      expect(t.captureCharFrame().trim()).toBe("")
+    }
+  })
+
+  test("the name is muted; the counter shares the sidebar bar color", async () => {
+    const t = await renderFooter(ok([view({ name: "add-ci", mostCurrent: true })]))
+    const spans = t.captureSpans().lines.flatMap((line) => line.spans)
+    const name = spans.find((s) => s.text.includes("add-ci"))
+    if (!name) throw new Error("no name span")
+    expect(name.fg.equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    const counter = spans.find((s) => s.text === "2/7")
+    if (!counter) throw new Error("no counter span")
+    expect(counter.fg.equals(RGBA.fromHex(theme.text.feedback.success.base))).toBe(true)
+  })
+
+  test("live snapshot updates re-render the counter without re-registration", async () => {
+    const [snapshot, setSnapshot] = createSignal<Snapshot>(ok([view({ name: "add-ci", completedTasks: 2, mostCurrent: true })]))
+    const [collapsed, setCollapsed] = createSignal(true)
+    // The slot's exact idiom (Show + plain children): the re-render tracking lives there.
+    const t = await testRender(() => (
+      <Show when={snapshot()}>
+        {(() => {
+          const snap = snapshot()
+          if (!snap) return null
+          return FooterContent(snap, collapsed(), theme)
+        })()}
+      </Show>
+    ), { width: 64, height: 3 })
+    disposers.push(() => t.dispose())
+    await t.waitForFrame((frame) => frame.includes("add-ci 2/7"))
+    setSnapshot(ok([view({ name: "add-ci", completedTasks: 3, mostCurrent: true })]))
+    await t.waitForFrame((frame) => frame.includes("add-ci 3/7"))
+    setCollapsed(false)
+    await t.waitForFrame((frame) => frame.trim() === "")
+  })
+})
+
 describe("Plugin setup", () => {
-  test("starts expanded; palette command and title click toggle collapse; cleanup disposes slot and store", async () => {
-    let slotClaim: { append: string; render: () => JSX.Element } | undefined
+  test("starts expanded; palette command and title click toggle collapse; cleanup disposes both slots and the store", async () => {
+    const slotClaims: Array<{ append: string; render: () => JSX.Element }> = []
     let layerFactory: (() => {
       mode: string
       commands: Array<{ id: string; title: string; palette?: boolean; run: () => void }>
@@ -212,8 +299,8 @@ describe("Plugin setup", () => {
       },
       location: undefined,
       ui: {
-        slot: (claim: typeof slotClaim) => {
-          slotClaim = claim
+        slot: (claim: { append: string; render: () => JSX.Element }) => {
+          slotClaims.push(claim)
           return () => { removeSlotCalls++ }
         },
       },
@@ -222,26 +309,49 @@ describe("Plugin setup", () => {
     } as unknown as Context
 
     const cleanup = await TuiPlugin.setup(context)
-    expect(slotClaim?.append).toBe("sidebar.content")
+    expect(slotClaims.map((claim) => claim.append)).toEqual(["sidebar.content", "prompt.footer"])
     const layer = layerFactory!()
     expect(layer.mode).toBe("global")
     expect(layer.commands.map((command) => command.id)).toEqual(["openspec.toggle-sidebar"])
     expect(layer.commands[0].title).toBe("OpenSpec: Toggle Sidebar")
     expect(layer.commands[0].palette).toBe(true)
 
-    const t = await testRender(() => slotClaim!.render(), { width: 64, height: 8 })
+    // One frame carrying both surfaces: the two slots share one store and one collapse
+    // signal. (OpenTUI's global timeline engine serves one test renderer at a time, so the
+    // second claim can't get its own testRender — and one frame is the stronger assertion.)
+    // hostSidebarVisible simulates the host's own sidebar visibility: flipping it unmounts
+    // the panel claim exactly like the host's Hide sidebar keybind (Ctrl+X B).
+    const [hostSidebarVisible, setHostSidebarVisible] = createSignal(true)
+    const t = await testRender(() => (
+      <box>
+        <Show when={hostSidebarVisible()}>{slotClaims[0]!.render()}</Show>
+        {slotClaims[1]!.render()}
+      </box>
+    ), { width: 64, height: 8 })
     disposers.push(() => t.dispose())
-    // Session-only collapse: a fresh setup always starts expanded.
-    await t.waitForFrame((frame) => frame.includes("▼ OpenSpec") && frame.includes("▸ add-ci"))
+    // Session-only collapse: a fresh setup always starts expanded — footer hidden.
+    // "add-ci 2/7" is the footer's contiguous string; the panel's bar renders `▕…▏ 2/7`.
+    await t.waitForFrame((frame) => frame.includes("▼ OpenSpec") && frame.includes("▸ add-ci") && !frame.includes("add-ci 2/7"))
 
     layer.commands[0].run()
-    await t.waitForFrame((frame) => frame.includes("▶ OpenSpec") && frame.includes("Apply add-ci"))
+    // One signal, two consumers: both surfaces flip in the same frame.
+    await t.waitForFrame((frame) => frame.includes("▶ OpenSpec") && frame.includes("Apply add-ci") && frame.includes("add-ci 2/7"))
 
     await t.mockMouse.click(0, 0) // title line toggles too
-    await t.waitForFrame((frame) => frame.includes("▼ OpenSpec"))
+    await t.waitForFrame((frame) => frame.includes("▼ OpenSpec") && !frame.includes("add-ci 2/7"))
+
+    // The host hides its whole sidebar: the panel claim unmounts and the footer takes over
+    // with no toggle — the opencode-quota-observable doing its job.
+    setHostSidebarVisible(false)
+    await t.waitForFrame((frame) => frame.includes("add-ci 2/7") && !frame.includes("▼ OpenSpec"))
+
+    // The host sidebar comes back: the footer yields again, same session.
+    setHostSidebarVisible(true)
+    await t.waitForFrame((frame) => frame.includes("▼ OpenSpec") && !frame.includes("add-ci 2/7"))
 
     await cleanup?.()
-    expect(removeSlotCalls).toBe(1)
+    expect(removeSlotCalls).toBe(2)
     expect(unsubCalls).toBe(1)
   })
+
 })

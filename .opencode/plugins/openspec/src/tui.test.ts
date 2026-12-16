@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { LocationRef } from "@opencode/client"
-import { createSnapshotStore, progressBar, stateLabel } from "./tui.tsx"
+import { createSnapshotStore, footerParts, progressBar, stateLabel, truncateName } from "./tui.tsx"
 import type { ProposalView, Snapshot } from "./state.ts"
 
 const view = (overrides: Partial<ProposalView>): ProposalView => ({
@@ -172,5 +172,40 @@ describe("progressBar", () => {
 
   test("hidden when the proposal has no tasks", () => {
     expect(progressBar(view({ completedTasks: 0, totalTasks: 0 }))).toBeNull()
+  })
+})
+
+describe("footerParts", () => {
+  test("the counter rides only on the Apply phase, omitted at zero total tasks", () => {
+    expect(footerParts(view({ state: "apply" }))).toEqual({ name: "add-ci", counter: "2/7" })
+    expect(footerParts(view({ state: "applying" }))).toEqual({ name: "add-ci", counter: "2/7" })
+    expect(footerParts(view({ state: "explore", completedTasks: 2, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "propose", completedTasks: 2, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "ready-to-archive", completedTasks: 2, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "archiving", completedTasks: 7, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "apply", completedTasks: 0, totalTasks: 0 }))).toEqual({ name: "add-ci", counter: null })
+  })
+
+  test("a message of exactly FOOTER_MAX_WIDTH columns is left alone; one more truncates the name only", () => {
+    // `2/7` plus its separating space is 4 columns, so a 36-column name lands the message on exactly 40.
+    expect(footerParts(view({ name: "x".repeat(36) })).name).toBe("x".repeat(36))
+    expect(footerParts(view({ name: "x".repeat(37) })).name).toBe(`${"x".repeat(35)}…`)
+  })
+
+  test("without a counter the name gets the whole budget", () => {
+    expect(footerParts(view({ name: "x".repeat(40), state: "propose", completedTasks: 0, totalTasks: 0 })).name).toBe("x".repeat(40))
+    expect(footerParts(view({ name: "x".repeat(41), state: "propose", completedTasks: 0, totalTasks: 0 })).name).toBe(`${"x".repeat(39)}…`)
+  })
+
+  test("astral-plane names never get a surrogate pair split by the cut", () => {
+    expect(footerParts(view({ name: "𝕏".repeat(37) })).name).toBe(`${"𝕏".repeat(35)}…`)
+  })
+})
+
+describe("truncateName", () => {
+  test("within the budget the name is untouched; one past it gets a trailing ellipsis", () => {
+    expect(truncateName("x".repeat(33), 33)).toBe("x".repeat(33))
+    expect(truncateName("x".repeat(34), 33)).toBe(`${"x".repeat(32)}…`)
+    expect(truncateName("x", 33)).toBe("x")
   })
 })
