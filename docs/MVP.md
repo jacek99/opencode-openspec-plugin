@@ -15,15 +15,13 @@ An OpenCode TUI plugin that surfaces OpenSpec proposals natively:
 4. Show an X/Y progress bar per proposal — yellow while in progress, green when complete/ready to archive.
 5. When the sidebar is collapsed/closed, show the most recent proposal in the status bar (space permitting).
 6. The sidebar panel is collapsible (like the OpenCode Quota plugin).
-7. An overview page, opened by a manual command.
 
 ## Settled decisions (from the map)
 
 - **Data source**: shell out to the `openspec` CLI JSON — `openspec list --json` + `openspec status --all --json`, joined per change on `name` ↔ `changeName`. No file parsing.
 - **State model**: artifact readiness mirrored onto the PRD states (below). The PRD's "Propose = all 4 files" is dropped: `design.md` is optional in OpenSpec, and the 2.0.0 CLI's `isComplete`/planning signals count it (spec-driven default schema) — so we do **not** use those booleans at all; we derive from `artifacts[].status` + task status.
 - **Refresh**: poll every 10 s (single named constant, `POLL_INTERVAL_MS`). OpenCode has no file-content events; polling is the official pattern.
-- **Overview**: TUI page via a manual command (palette + slash); no default keybind.
-- **Scope**: all 7 capabilities above; local install only (`.opencode/plugins/`); npm publish deferred. Read-only plugin — no write/archive actions from the UI.
+- **Scope**: all 6 capabilities above; local install only (`.opencode/plugins/`); npm publish deferred. Read-only plugin — no write/archive actions from the UI.
 - **Stack**: TypeScript, `@opencode/plugin` + `@opencode/plugin/tui` (SolidJS + OpenTUI), targeting OpenCode v2.5.x. Tests: `bun test` over fixture CLI JSON (Bun is the plugin host runtime; install if absent).
 
 ## Data & state model
@@ -65,7 +63,7 @@ Minimum supported CLI: **openspec >= 1.11.0, < 3** (1.11.0 added `status --all`;
 
 ## Implementation slices
 
-Each slice is one agent session and becomes one GitHub issue linking this document. Linear order 1 → 2 → {3, 4, 5 in any order} → 6.
+Each slice is one agent session and becomes one GitHub issue linking this document. Linear order 1 → 2 → {3, 4 in any order} → 6. (Slice 5 — overview page — was dropped: [issue #10](https://github.com/jacek99/opencode-openspec-plugin/issues/10) closed as wontdo.)
 
 ### 1. Plugin scaffold and openspec CLI data layer
 
@@ -107,29 +105,19 @@ Issue: [#9](https://github.com/jacek99/opencode-openspec-plugin/issues/9).
 
 **Tests**: manual checklist.
 
-### 5. Overview page
-
-Issue: [#10](https://github.com/jacek99/opencode-openspec-plugin/issues/10).
-
-**Scope**: command `OpenSpec: Overview` via `context.keymap.layer` (palette + slash `/openspec`), route via `context.ui.router.register` + `navigate({ type: "plugin" })`; full-page table: name, state, progress bar, `lastModified`, artifact checklist (proposal/specs/tasks; `design` shown dimmed as optional); empty pages for no-changes and not-an-openspec-project.
-
-**Acceptance**: manual checklist — command opens the page from palette and slash; table matches CLI data; artifact checklist correct; graceful empty states.
-
-**Tests**: manual checklist.
-
 ### 6. Polish, config, and final verification
 
 Issue: [#8](https://github.com/jacek99/opencode-openspec-plugin/issues/8).
 
-**Scope**: extract `POLL_INTERVAL_MS` (and footer width) as named constants; README completed (features, install, requirements, screenshots if cheap); full end-to-end manual pass over all 7 PRD capabilities; edge pass (non-openspec project, CLI unavailable).
+**Scope**: extract `POLL_INTERVAL_MS` (and footer width) as named constants; README completed (features, install, requirements, screenshots if cheap); full end-to-end manual pass over all 6 capabilities; edge pass (non-openspec project, CLI unavailable).
 
-**Acceptance**: every PRD capability demonstrably works in one session at a scratch openspec root; edge cases render nothing/error row per the table.
+**Acceptance**: all 6 capabilities demonstrably work in one session at a scratch openspec root; edge cases render nothing/error row per the table.
 
 **Tests**: full manual checklist.
 
 ## Out of scope
 
-npm publish; OpenCode V1 plugin API; openspec CLI < 1.11.0 or >= 3; any write or archive action from the UI (plugin is read-only; `openspec archive` stays on the CLI); file-watchers (polling is the sanctioned pattern); upstream contributions.
+npm publish; OpenCode V1 plugin API; openspec CLI < 1.11.0 or >= 3; any write or archive action from the UI (plugin is read-only; `openspec archive` stays on the CLI); file-watchers (polling is the sanctioned pattern); upstream contributions; the overview page (dropped: [issue #10](https://github.com/jacek99/opencode-openspec-plugin/issues/10) closed as wontdo).
 
 ## Open details (defaults chosen — confirm at acceptance)
 
