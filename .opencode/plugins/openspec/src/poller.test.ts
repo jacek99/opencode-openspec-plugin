@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { ARCHIVE_MARK_TTL_MS, POLL_INTERVAL_MS, startPoller } from "./poller.ts"
+import { APPLY_TTL_MS, ARCHIVE_MARK_TTL_MS, POLL_INTERVAL_MS, startPoller } from "./poller.ts"
 import { createShellEventHandler } from "./archive.ts"
 import type { Schedule } from "./poller.ts"
 import { deriveState } from "./state.ts"
@@ -27,6 +27,20 @@ const completeRow = (name: string): Proposal => ({
 })
 
 const completeFetch = (...names: string[]): FetchResult => ({ kind: "ok", proposals: names.map(completeRow) })
+
+const applyRowAt = (name: string, completedTasks: number): Proposal => ({
+  name,
+  lastModified: "2026-12-12T15:30:00.000Z",
+  completedTasks,
+  totalTasks: 3,
+  taskStatus: "in-progress",
+  artifacts: [],
+})
+
+const countsFetch = (entries: Array<[string, number]>): FetchResult => ({
+  kind: "ok",
+  proposals: entries.map(([name, completedTasks]) => applyRowAt(name, completedTasks)),
+})
 
 type Timer = { callback: () => void; cancelled: boolean }
 
@@ -375,6 +389,189 @@ describe("startPoller archive marks", () => {
       deriveState(okFetch("a")),
       deriveState(okFetch("a"), new Set(["a"])),
       deriveState(okFetch("a")),
+    ])
+    poller.stop()
+  })
+})
+
+describe("startPoller apply heartbeats", () => {
+  test("a completedTasks tick between ok fetches upgrades the change to applying", async () => {
+    const { clock, emitted, poller } = startTest([countsFetch([["a", 1]]), countsFetch([["a", 2]])])
+    await poller.ready
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]])),
+      deriveState(countsFetch([["a", 2]]), new Set(), new Set(["a"])),
+    ])
+    poller.stop()
+  })
+
+  test("an untick is activity too", async () => {
+    const { clock, emitted, poller } = startTest([countsFetch([["a", 2]]), countsFetch([["a", 1]])])
+    await poller.ready
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 2]])),
+      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+    ])
+    poller.stop()
+  })
+
+  test("the first fetch has no baseline and records no heartbeat", async () => {
+    const { emitted, poller } = startTest([countsFetch([["a", 1]])])
+    await poller.ready
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
+    poller.stop()
+  })
+
+  test("a failed fetch resets the baseline: no heartbeat across the gap", async () => {
+    const { clock, emitted, poller } = startTest([
+      countsFetch([["a", 1]]),
+      { kind: "cli-unavailable" },
+      countsFetch([["a", 2]]),
+    ])
+    await poller.ready
+    clock.fire()
+    await flush()
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]])),
+      { kind: "cli-unavailable" },
+      deriveState(countsFetch([["a", 2]])),
+    ])
+    poller.stop()
+  })
+
+  test("unchanged counts are not activity", async () => {
+    const { clock, emitted, poller } = startTest([countsFetch([["a", 1]]), countsFetch([["a", 1]])])
+    await poller.ready
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
+    poller.stop()
+  })
+
+  test("a heartbeat sweeps after ten idle minutes, not before", async () => {
+    expect(APPLY_TTL_MS).toBe(600_000)
+    const clock = fakeClock()
+    let time = 0
+    const fetches: FetchResult[] = [countsFetch([["a", 1]]), countsFetch([["a", 2]]), countsFetch([["a", 2]])]
+    let calls = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => {
+        const result = fetches[Math.min(calls, fetches.length - 1)]
+        calls++
+        return Promise.resolve(result)
+      },
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    clock.fire()
+    await flush() // tick at time 0 → applying
+    time = 599_000
+    clock.fire()
+    await flush() // unchanged, still inside the TTL → applying, deduped
+    time = 601_000
+    clock.fire()
+    await flush() // past the TTL → swept back to apply
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]])),
+      deriveState(countsFetch([["a", 2]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 2]])),
+    ])
+    poller.stop()
+  })
+
+  test("repeated ticks refresh the heartbeat so it outlives the first tick's window", async () => {
+    const clock = fakeClock()
+    let time = 0
+    // A second delta at 5 minutes must re-touch the mark, keeping it live past the first tick's 10-minute window.
+    const fetches: FetchResult[] = [
+      countsFetch([["a", 1]]),
+      countsFetch([["a", 2]]),
+      countsFetch([["a", 3]]),
+      countsFetch([["a", 3]]),
+    ]
+    let calls = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => {
+        const result = fetches[Math.min(calls, fetches.length - 1)]
+        calls++
+        return Promise.resolve(result)
+      },
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    clock.fire()
+    await flush() // tick at time 0 → applying
+    time = 300_000
+    clock.fire()
+    await flush() // tick again → re-touched at 5 minutes, still applying
+    time = 601_000 // past the FIRST tick's window; only the refresh keeps the mark alive
+    clock.fire()
+    await flush() // unchanged counts, still applying → deduped
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]])),
+      deriveState(countsFetch([["a", 2]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 3]]), new Set(), new Set(["a"])),
+    ])
+    poller.stop()
+  })
+
+  test("a vanished change drops its heartbeat; a recreated name starts without one", async () => {
+    const { clock, emitted, poller } = startTest([
+      countsFetch([["a", 1]]),
+      countsFetch([["a", 2]]),
+      countsFetch([]),
+      countsFetch([["a", 2]]),
+    ])
+    await poller.ready
+    clock.fire()
+    await flush()
+    clock.fire()
+    await flush()
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]])),
+      deriveState(countsFetch([["a", 2]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([])),
+      deriveState(countsFetch([["a", 2]])),
+    ])
+    poller.stop()
+  })
+
+  test("an archive mark outranks a live heartbeat", async () => {
+    const clock = fakeClock()
+    const fetches: FetchResult[] = [countsFetch([["a", 1]]), countsFetch([["a", 2]])]
+    let calls = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => {
+        const result = fetches[Math.min(calls, fetches.length - 1)]
+        calls++
+        return Promise.resolve(result)
+      },
+      schedule: clock.schedule,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    poller.markArchive({ kind: "named", name: "a" }, "shell-1")
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]])),
+      deriveState(countsFetch([["a", 1]]), new Set(["a"])),
+      deriveState(countsFetch([["a", 2]]), new Set(["a"]), new Set(["a"])),
     ])
     poller.stop()
   })

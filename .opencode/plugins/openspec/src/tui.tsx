@@ -70,6 +70,7 @@ export function stateLabel(state: ProposalState): string {
     explore: "Explore",
     propose: "Propose",
     apply: "Apply",
+    applying: "Applying...",
     "ready-to-archive": "Ready to archive",
     archiving: "Archiving...",
   }

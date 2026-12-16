@@ -47,6 +47,8 @@ Propose           taskStatus == "no-tasks" AND artifacts proposal+specs+tasks al
 Explore           anything else
 ```
 
+- **Applying upgrade**: `Apply` upgrades to **Applying** while the change's task heartbeat is live — its `completedTasks` moved between adjacent successful polls, either direction — and falls back to `Apply` after **10 minutes** without movement.
+
 - **Most-current marker** = first entry of `list --json` (the CLI sorts most-recent-first by `lastModified`). Used for the sidebar marker and the status-bar fallback.
 - **Progress bar** = `completedTasks/totalTasks`; yellow when `in-progress`, green when `complete`; hidden when `totalTasks == 0`.
 - Edge cases: zero-checkbox `tasks.md` → `no-tasks` + artifact `done` → **Propose**; tasks checked while specs incomplete (out-of-flow edit) → task status wins → **Apply**; partially-ready artifacts → **Explore**.

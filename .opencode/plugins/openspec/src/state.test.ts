@@ -86,7 +86,22 @@ describe("deriveState", () => {
     expect(okViews(result).map((view) => view.state)).toEqual(["archiving", "archiving", "apply"])
   })
 
-  test("a mark for a change absent from the fetch adds no row", () => {
+  test("a live heartbeat mark upgrades in-progress apply to applying", () => {
+  const result = deriveState(fetchOk(proposal()), new Set(), new Set(["add-rate-limit"]))
+  expect(okViews(result)[0].state).toBe("applying")
+})
+
+test("a heartbeat mark never upgrades completed tasks", () => {
+  const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), new Set(), new Set(["add-rate-limit"]))
+  expect(okViews(result)[0].state).toBe("ready-to-archive")
+})
+
+test("an archive mark outranks a live heartbeat", () => {
+  const result = deriveState(fetchOk(proposal()), new Set(["add-rate-limit"]), new Set(["add-rate-limit"]))
+  expect(okViews(result)[0].state).toBe("archiving")
+})
+
+test("a mark for a change absent from the fetch adds no row", () => {
     const result = deriveState(fetchOk(proposal()), new Set(["ghost-change"]))
     expect(okViews(result)).toHaveLength(1)
     expect(okViews(result)[0].name).toBe("add-rate-limit")

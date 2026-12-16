@@ -7,6 +7,8 @@ import type { ArchiveEnd, ArchiveStart } from "./archive.ts"
 export const POLL_INTERVAL_MS = 10_000
 // An archive mark lives at most this long without a matching start re-touching it; swept on poll ticks.
 export const ARCHIVE_MARK_TTL_MS = 5 * 60_000
+// A task heartbeat older than this reads as stale progress, not active work; swept on poll ticks.
+export const APPLY_TTL_MS = 10 * 60_000
 
 export type Fetch = () => Promise<FetchResult>
 export type Schedule = (callback: () => void, ms: number) => () => void
@@ -38,6 +40,9 @@ export type PollerOptions = {
  * cached snapshot can flash "Ready to archive". Each cycle reconciles marks against a
  * successful fetch (absent names are dropped, so a recreated change never inherits an old mark)
  * and sweeps marks idle beyond `ARCHIVE_MARK_TTL_MS`.
+ *
+ * Apply heartbeats are the third input: a completedTasks delta between adjacent ok fetches keeps
+ * a change `applying` for `APPLY_TTL_MS`, with the same drop-on-vanish and sweep rules as marks.
  */
 export function startPoller({
   fetch = openspecRunner,
@@ -53,6 +58,8 @@ export function startPoller({
   let cache: Snapshot | undefined
   let cacheKey: string | undefined
   const marks = new Map<string, number>()
+  // Heartbeats per name: completedTasks moved between adjacent ok fetches. TTL-only, never shell-cleared.
+  const applyTicks = new Map<string, number>()
   // Shells keep the exact names they marked so a classic archive end clears just its own scope.
   const scopes = new Map<string, readonly string[]>()
   let cancelTimer: (() => void) | undefined
@@ -72,7 +79,7 @@ export function startPoller({
   // Emit current truth: the last fetch re-derived with live marks. No-op before the first cycle.
   const emitCurrent = (): void => {
     if (lastFetch === undefined) return
-    publish(deriveState(lastFetch, new Set(marks.keys())))
+    publish(deriveState(lastFetch, new Set(marks.keys()), new Set(applyTicks.keys())))
   }
 
   // Fallback scope for an unparseable name: every row the ladder currently shows as ready to archive.
@@ -98,12 +105,28 @@ export function startPoller({
         for (const name of marks.keys()) {
           if (!fetchResult.proposals.some((proposal) => proposal.name === name)) marks.delete(name)
         }
+        // Heartbeat: completedTasks moved vs the previous fetch — compared only when both are ok,
+        // so the first fetch has no baseline and any failed fetch resets it.
+        if (lastFetch?.kind === "ok") {
+          for (const proposal of fetchResult.proposals) {
+            const previous = lastFetch.proposals.find((prior) => prior.name === proposal.name)
+            if (previous !== undefined && previous.completedTasks !== proposal.completedTasks) {
+              applyTicks.set(proposal.name, now())
+            }
+          }
+        }
+        for (const name of applyTicks.keys()) {
+          if (!fetchResult.proposals.some((proposal) => proposal.name === name)) applyTicks.delete(name)
+        }
       }
       for (const [name, touched] of marks) {
         if (now() - touched > ARCHIVE_MARK_TTL_MS) marks.delete(name)
       }
+      for (const [name, touched] of applyTicks) {
+        if (now() - touched > APPLY_TTL_MS) applyTicks.delete(name)
+      }
       lastFetch = fetchResult
-      publish(deriveState(fetchResult, new Set(marks.keys())))
+      publish(deriveState(fetchResult, new Set(marks.keys()), new Set(applyTicks.keys())))
       resolveReady()
     } finally {
       inFlight = false
