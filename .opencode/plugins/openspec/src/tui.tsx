@@ -111,8 +111,9 @@ function proposalRow(proposal: ProposalView, theme: BarTheme) {
   )
 }
 
-/** Pure map from Snapshot × collapsed to panel content — everything the panel shows is decided here. */
-function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: BarTheme, onToggle: () => void) {
+/** Pure map from Snapshot × collapsed to panel content — everything the panel shows is decided here.
+ * Exported for the headless render tests (tui.render.test.tsx). */
+export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: BarTheme, onToggle: () => void) {
   if (snapshot.kind === "no-root") return null
   const title = (
     <text wrapMode="none" selectable={false} onMouseDown={onToggle}>
