@@ -69,6 +69,35 @@ describe("deriveState", () => {
     expect(okViews(deriveState(fetchOk(done, bare))).map((view) => view.state)).toEqual(["ready-to-archive", "ready-to-archive"])
   })
 
+  test("a mark overrides the state ladder for its change", () => {
+    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), new Set(["add-rate-limit"]))
+    expect(okViews(result)[0].state).toBe("archiving")
+  })
+
+  test("fallback marks cover every ready-to-archive row and leave other states alone", () => {
+    const result = deriveState(
+      fetchOk(
+        proposal({ taskStatus: "complete" }),
+        proposal({ name: "beta", taskStatus: "complete" }),
+        proposal({ name: "wip", taskStatus: "in-progress" }),
+      ),
+      new Set(["add-rate-limit", "beta"]),
+    )
+    expect(okViews(result).map((view) => view.state)).toEqual(["archiving", "archiving", "apply"])
+  })
+
+  test("a mark for a change absent from the fetch adds no row", () => {
+    const result = deriveState(fetchOk(proposal()), new Set(["ghost-change"]))
+    expect(okViews(result)).toHaveLength(1)
+    expect(okViews(result)[0].name).toBe("add-rate-limit")
+  })
+
+  test("error snapshots ignore marks entirely", () => {
+    const marks = new Set(["add-rate-limit"])
+    expect(deriveState({ kind: "no-root" }, marks)).toEqual({ kind: "no-root" })
+    expect(deriveState({ kind: "cli-unavailable" }, marks)).toEqual({ kind: "cli-unavailable" })
+  })
+
   test("in-progress tasks win over incomplete artifacts → apply (MVP edge 2)", () => {
     const checked = proposal({
       taskStatus: "in-progress",
