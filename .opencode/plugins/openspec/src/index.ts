@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin/effect"
-import { Effect } from "effect"
+import { Effect, Stream } from "effect"
+import { createShellEventHandler } from "./archive.ts"
 import { cliLogLine, initCli } from "./cli.ts"
 import { startPoller } from "./poller.ts"
 import type { PollerHandle } from "./poller.ts"
@@ -38,6 +39,28 @@ export default Plugin.define({
         // Bridge from the Effect-free poller into the host's RPC stream; fires once per actual change.
         onSnapshot: (snapshot) => void Effect.runFork(registration.events.emit("updated", { snapshot })),
       })
+      // Host event surface, verified against @opencode/plugin dist/effect/event.d.ts and
+      // @opencode/client dist/effect/api/api.d.ts: ctx.event.subscribe accepts
+      // ["session.shell.started", "session.shell.ended"]; each event carries
+      // event.location?.directory plus event.data.shell: Shell.Info {id, status:
+      // "running"|"exited"|"timeout"|"killed", command, cwd, ...}.
+      // The subscription is the event-driven exception to the 10 s poll cadence: archive starts
+      // re-derive from the cached fetch immediately, mutating ends trigger one overlap-safe
+      // refresh. Hosts without ctx.event degrade silently to poll-only behavior. Forked into
+      // the plugin scope, the stream consumer is interrupted at plugin unload.
+      if (ctx.event !== undefined) {
+        const onShellEvent = createShellEventHandler({
+          directory: ctx.location.directory,
+          markArchive: poller.markArchive,
+          endArchive: poller.endArchive,
+        })
+        yield* Effect.forkScoped(
+          Stream.runForEach(
+            ctx.event.subscribe({ types: ["session.shell.started", "session.shell.ended"] }),
+            (event) => Effect.sync(() => onShellEvent(event)),
+          ),
+        )
+      }
       yield* Effect.addFinalizer(() => Effect.sync(() => poller.stop()))
     }),
 })

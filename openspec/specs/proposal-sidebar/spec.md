@@ -18,11 +18,15 @@ When OpenCode runs at an OpenSpec root with active proposals, the plugin SHALL r
 - **THEN** the row's first line still shows the full name and the host clips the overflow
 
 ### Requirement: State labels
-Each row SHALL display the proposal's derived state as `Explore`, `Propose`, `Apply`, or `Ready to archive`.
+Each row SHALL display the proposal's derived state as `Explore`, `Propose`, `Apply`, `Ready to archive`, or `Archiving...`.
 
 #### Scenario: One row per ladder state
 - **WHEN** proposals in all four derived states are active
 - **THEN** their rows are labeled `Explore`, `Propose`, `Apply`, and `Ready to archive` respectively
+
+#### Scenario: Archiving proposal
+- **WHEN** a proposal's state is archiving
+- **THEN** its row is labeled `Archiving...`
 
 ### Requirement: Progress bar
 Each row SHALL display the proposal's completed/total task progress as a bar with the `X/Y` count, colored with the theme's success base (opencode-quota's regular-status update color, read live so it follows theme switches), and not rendered when the proposal has no tasks.

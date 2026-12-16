@@ -71,6 +71,7 @@ export function stateLabel(state: ProposalState): string {
     propose: "Propose",
     apply: "Apply",
     "ready-to-archive": "Ready to archive",
+    archiving: "Archiving...",
   }
   return labels[state]
 }
@@ -82,26 +83,33 @@ export function progressBar(proposal: ProposalView): string | null {
   return `▕${"█".repeat(filled)}${"░".repeat(BAR_CELLS - filled)}▏ ${proposal.completedTasks}/${proposal.totalTasks}`
 }
 
-/** Quota's "regular status update" color, read from the live theme so it follows theme
- * and light/dark switches: their good-level bar is the success base. */
-type BarTheme = { text: { feedback: { success: { base: string | RGBA } } } }
+/** Theme tokens this panel reads — the same ones OpenCode's built-in sidebar panels
+ * (mcp, todo, limit) pin, so every text follows the active theme and its light/dark
+ * switch instead of the raw terminal default color. */
+type PanelTheme = {
+  text: {
+    base: string | RGBA
+    muted: string | RGBA
+    feedback: { success: { base: string | RGBA }; error: { base: string | RGBA } }
+  }
+}
 
-function barColor(theme: BarTheme): string | RGBA {
+function barColor(theme: PanelTheme): string | RGBA {
   return theme.text.feedback.success.base
 }
 
-function proposalRow(proposal: ProposalView, theme: BarTheme) {
+function proposalRow(proposal: ProposalView, theme: PanelTheme) {
   const bar = progressBar(proposal)
   return (
     <box>
-      <text wrapMode="none" selectable={false}>{`${proposal.mostCurrent ? "▸" : " "} ${proposal.name}`}</text>
+      <text wrapMode="none" selectable={false} fg={theme.text.base}>{`${proposal.mostCurrent ? "▸" : " "} ${proposal.name}`}</text>
       {/* Spans rather than a template string so the label and the colored bar share one text line. */}
       <text wrapMode="none" selectable={false}>
         {bar === null ? (
-          <span>{stateLabel(proposal.state)}</span>
+          <span style={{ fg: theme.text.muted } as Partial<TextNodeOptions>}>{stateLabel(proposal.state)}</span>
         ) : (
           [
-            <span>{`${stateLabel(proposal.state)} `}</span>,
+            <span style={{ fg: theme.text.muted } as Partial<TextNodeOptions>}>{`${stateLabel(proposal.state)} `}</span>,
             // SpanProps types style as empty; the reconciler applies style.fg to the text node.
             <span style={{ fg: barColor(theme) } as Partial<TextNodeOptions>}>{bar}</span>,
           ]
@@ -113,10 +121,10 @@ function proposalRow(proposal: ProposalView, theme: BarTheme) {
 
 /** Pure map from Snapshot × collapsed to panel content — everything the panel shows is decided here.
  * Exported for the headless render tests (tui.render.test.tsx). */
-export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: BarTheme, onToggle: () => void) {
+export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: PanelTheme, onToggle: () => void) {
   if (snapshot.kind === "no-root") return null
   const title = (
-    <text wrapMode="none" selectable={false} onMouseDown={onToggle}>
+    <text wrapMode="none" selectable={false} fg={theme.text.base} onMouseDown={onToggle}>
       {collapsed ? TITLE_COLLAPSED : TITLE_EXPANDED}
     </text>
   )
@@ -124,7 +132,7 @@ export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: BarT
     return (
       <box>
         {title}
-        <text wrapMode="none" selectable={false}>{ERROR_ROW}</text>
+        <text wrapMode="none" selectable={false} fg={theme.text.feedback.error.base}>{ERROR_ROW}</text>
       </box>
     )
   }
@@ -134,7 +142,7 @@ export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: BarT
       <box>
         {title}
         {newest === undefined ? null : (
-          <text wrapMode="none" selectable={false}>{`${stateLabel(newest.state)} ${newest.name}`}</text>
+          <text wrapMode="none" selectable={false} fg={theme.text.muted}>{`${stateLabel(newest.state)} ${newest.name}`}</text>
         )}
       </box>
     )
@@ -143,7 +151,7 @@ export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: BarT
     <box>
       {title}
       {snapshot.proposals.length === 0 ? (
-        <text wrapMode="none" selectable={false}>{EMPTY_ROW}</text>
+        <text wrapMode="none" selectable={false} fg={theme.text.muted}>{EMPTY_ROW}</text>
       ) : (
         <For each={snapshot.proposals}>{(proposal) => proposalRow(proposal, theme)}</For>
       )}

@@ -1,6 +1,9 @@
 import type { FetchResult, Proposal } from "./runner.ts"
 
-export type ProposalState = "explore" | "propose" | "apply" | "ready-to-archive"
+export type ProposalState = "explore" | "propose" | "apply" | "ready-to-archive" | "archiving"
+
+/** Names currently being archived; derived states override the ladder. */
+export type ArchiveMarks = ReadonlySet<string>
 
 export type ProposalView = {
   name: string
@@ -44,14 +47,14 @@ const stateOf = (proposal: Proposal): ProposalState => {
 }
 
 /** Map a fetch to the render-ready snapshot: ladder state, most-current on the first (newest), counts verbatim. */
-export function deriveState(fetch: FetchResult): Snapshot {
+export function deriveState(fetch: FetchResult, archiveMarks: ArchiveMarks = new Set()): Snapshot {
   if (fetch.kind !== "ok") return fetch
   return {
     kind: "ok",
     proposals: fetch.proposals.map((proposal, index) => ({
       name: proposal.name,
       lastModified: proposal.lastModified,
-      state: stateOf(proposal),
+      state: archiveMarks.has(proposal.name) ? "archiving" : stateOf(proposal),
       completedTasks: proposal.completedTasks,
       totalTasks: proposal.totalTasks,
       // The runner keeps CLI order, which is most-recent-first.
