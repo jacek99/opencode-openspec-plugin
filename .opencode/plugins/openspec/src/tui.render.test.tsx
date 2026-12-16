@@ -89,7 +89,21 @@ describe("PanelContent", () => {
     expect(collapsedFrame).toContain("Archiving... add-ci")
   })
 
-  test("every visible text is pinned to a theme token, matching the built-in sidebars", async () => {
+  test("an applying proposal renders the Applying... label in both panel modes", async () => {
+  const snapshot = ok([
+    view({ name: "add-ci", state: "applying", completedTasks: 1, totalTasks: 3, mostCurrent: true }),
+  ])
+  const expanded = await renderPanel(snapshot)
+  const expandedFrame = expanded.captureCharFrame()
+  expect(expandedFrame).toContain("▸ add-ci")
+  expect(expandedFrame).toContain("Applying...")
+  expect(expandedFrame).toContain("▕███░░░░░░░▏ 1/3")
+  const collapsed = await renderPanel(snapshot, true)
+  const collapsedFrame = collapsed.captureCharFrame()
+  expect(collapsedFrame).toContain("Applying... add-ci")
+})
+
+test("every visible text is pinned to a theme token, matching the built-in sidebars", async () => {
     // Regression: the panel once left fg unset on all but the bar, so it rendered in the
     // raw terminal default color while MCP / opencode-quota panels followed the theme.
     const t = await renderPanel(ok([

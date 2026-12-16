@@ -1,6 +1,6 @@
 import type { FetchResult, Proposal } from "./runner.ts"
 
-export type ProposalState = "explore" | "propose" | "apply" | "ready-to-archive" | "archiving"
+export type ProposalState = "explore" | "propose" | "apply" | "applying" | "ready-to-archive" | "archiving"
 
 /** Names currently being archived; derived states override the ladder. */
 export type ArchiveMarks = ReadonlySet<string>
@@ -35,26 +35,31 @@ const CORE_ARTIFACTS: readonly string[] = ["proposal", "specs", "tasks"]
 const coreArtifactsDone = (proposal: Proposal): boolean =>
   CORE_ARTIFACTS.every((id) => proposal.artifacts.some((artifact) => artifact.id === id && artifact.status === "done"))
 
-const stateOf = (proposal: Proposal): ProposalState => {
+// A live heartbeat upgrades only the in-progress rung; every other rung ignores it.
+const stateOf = (proposal: Proposal, applying: boolean): ProposalState => {
   switch (proposal.taskStatus) {
     case "complete":
       return "ready-to-archive"
     case "in-progress":
-      return "apply"
+      return applying ? "applying" : "apply"
     case "no-tasks":
       return coreArtifactsDone(proposal) ? "propose" : "explore"
   }
 }
 
 /** Map a fetch to the render-ready snapshot: ladder state, most-current on the first (newest), counts verbatim. */
-export function deriveState(fetch: FetchResult, archiveMarks: ArchiveMarks = new Set()): Snapshot {
+export function deriveState(
+  fetch: FetchResult,
+  archiveMarks: ArchiveMarks = new Set(),
+  applyMarks: ReadonlySet<string> = new Set(),
+): Snapshot {
   if (fetch.kind !== "ok") return fetch
   return {
     kind: "ok",
     proposals: fetch.proposals.map((proposal, index) => ({
       name: proposal.name,
       lastModified: proposal.lastModified,
-      state: archiveMarks.has(proposal.name) ? "archiving" : stateOf(proposal),
+      state: archiveMarks.has(proposal.name) ? "archiving" : stateOf(proposal, applyMarks.has(proposal.name)),
       completedTasks: proposal.completedTasks,
       totalTasks: proposal.totalTasks,
       // The runner keeps CLI order, which is most-recent-first.
