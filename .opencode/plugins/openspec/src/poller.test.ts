@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { APPLY_TTL_MS, ARCHIVE_MARK_TTL_MS, POLL_INTERVAL_MS, startPoller } from "./poller.ts"
-import { createShellEventHandler } from "./archive.ts"
+import { createShellEventHandler, createToolEventHandler } from "./archive.ts"
 import type { Schedule } from "./poller.ts"
 import { deriveState } from "./state.ts"
 import type { Snapshot } from "./state.ts"
@@ -281,7 +281,39 @@ describe("startPoller archive marks", () => {
     poller.stop()
   })
 
-  test("an mv end clears every mark and refreshes", async () => {
+  test("a classic end keeps a mark another scope still references", async () => {
+ const clock = fakeClock()
+ const emitted: Snapshot[] = []
+ let calls = 0
+ const fetch: FetchResult = { kind: "ok", proposals: [completeRow("a")] }
+ const poller = startPoller({
+ fetch: () => {
+ calls++
+ return Promise.resolve(fetch)
+ },
+ schedule: clock.schedule,
+ onSnapshot: (snapshot) => emitted.push(snapshot),
+ })
+ await poller.ready
+ poller.markArchive({ kind: "named", name: "a" }, "tool-1")
+ poller.markArchive({ kind: "named", name: "a" }, "host-1")
+ poller.endArchive({ kind: "classic" }, "tool-1")
+ await flush()
+ expect(calls).toBe(2)
+ expect(poller.snapshot()).toEqual(deriveState(fetch, new Set(["a"])))
+ poller.endArchive({ kind: "classic" }, "host-1")
+ await flush()
+ expect(calls).toBe(3)
+ expect(poller.snapshot()).toEqual(deriveState(fetch))
+ expect(emitted).toEqual([
+ deriveState(fetch),
+ deriveState(fetch, new Set(["a"])),
+ deriveState(fetch),
+ ])
+ poller.stop()
+ })
+
+test("an mv end clears every mark and refreshes", async () => {
     const { calls, emitted, poller } = startTest([okFetch("a")])
     await poller.ready
     poller.markArchive({ kind: "named", name: "a" }, "shell-1")
@@ -644,6 +676,100 @@ describe("end to end archive flow", () => {
 
     expect(calls).toBe(4)
     expect(emitted).toEqual([
+      deriveState(completeFetch("add-change")),
+      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change")),
+      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      { kind: "ok", proposals: [] },
+    ])
+    poller.stop()
+  })
+
+  test("tool before/after drives the poller end to end, with host fallback and duplicate scopes", async () => {
+    const directory = "project"
+    const clock = fakeClock()
+    let calls = 0
+    const complete = completeFetch("add-change")
+    const fetches: FetchResult[] = [complete, complete, complete, complete, { kind: "ok", proposals: [] }]
+    const fetch = () => {
+      const result = fetches[Math.min(calls, fetches.length - 1)]
+      calls += 1
+      return Promise.resolve(result)
+    }
+    const states: Snapshot[] = []
+    const poller = startPoller({ fetch, schedule: clock.schedule, onSnapshot: (state) => states.push(state) })
+    const toolHandler = createToolEventHandler({
+      directory,
+      sessionDirectory: () => Promise.resolve(directory),
+      markArchive: poller.markArchive,
+      endArchive: poller.endArchive,
+      onError: () => {},
+    })
+    const hostHandler = createShellEventHandler({ directory, markArchive: poller.markArchive, endArchive: poller.endArchive })
+    const toolEvent = (id: string, command: string) => ({
+      tool: "shell",
+      id,
+      sessionID: "session-1",
+      input: { command, workdir: directory },
+    })
+    const start = "openspec instructions archive --change add-change --json"
+    await poller.ready
+    expect(states).toEqual([deriveState(completeFetch("add-change"))])
+
+    // Tool start marks immediately, before any fetch.
+    await toolHandler(toolEvent("tool-1", start), "start")
+    expect(states).toEqual([
+      deriveState(completeFetch("add-change")),
+      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+    ])
+
+    // A duplicate host start records a second scope for the same name.
+    hostHandler({
+      type: "session.shell.started",
+      location: { directory },
+      data: { shell: { id: "host-1", command: start, cwd: directory } },
+    })
+    // Unchanged polling output keeps the mark sticky.
+    await clock.fire()
+    await flush()
+    expect(calls).toBe(2)
+    expect(states).toEqual([
+      deriveState(completeFetch("add-change")),
+      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+    ])
+
+    // First classic end clears only its scope; the host scope keeps the mark.
+    await toolHandler(toolEvent("tool-1", "openspec archive add-change"), "end")
+    await flush()
+    expect(calls).toBe(3)
+    expect(states).toEqual([
+      deriveState(completeFetch("add-change")),
+      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+    ])
+
+    // Second classic end removes the last scope, so the mark clears.
+    hostHandler({
+      type: "session.shell.ended",
+      location: { directory },
+      data: { shell: { id: "host-1", command: "openspec archive add-change", cwd: directory } },
+    })
+    await flush()
+    expect(calls).toBe(4)
+    expect(states).toEqual([
+      deriveState(completeFetch("add-change")),
+      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change")),
+    ])
+
+    // A fresh tool scope marks again, then a compound move end refreshes immediately.
+    await toolHandler(toolEvent("tool-2", start), "start")
+    await toolHandler(
+      toolEvent("tool-2", "test ! -e openspec/changes/archive/add-change && mv openspec/changes/add-change openspec/changes/archive/add-change"),
+      "end",
+    )
+    await flush()
+    expect(calls).toBe(5)
+    expect(states).toEqual([
       deriveState(completeFetch("add-change")),
       deriveState(completeFetch("add-change"), new Set(["add-change"])),
       deriveState(completeFetch("add-change")),

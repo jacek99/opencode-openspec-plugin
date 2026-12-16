@@ -82,7 +82,13 @@ export function startPoller({
     publish(deriveState(lastFetch, new Set(marks.keys()), new Set(applyTicks.keys())))
   }
 
-  // Fallback scope for an unparseable name: every row the ladder currently shows as ready to archive.
+  // A classic end clears a name only when no other scope (e.g. duplicate tool + host start) still references it.
+  const isScoped = (name: string): boolean => {
+    for (const names of scopes.values()) if (names.includes(name)) return true
+    return false
+  }
+
+// Fallback scope for an unparseable name: every row the ladder currently shows as ready to archive.
   const readyToArchiveNames = (): string[] => {
     if (lastFetch?.kind !== "ok") return []
     const snapshot = deriveState(lastFetch)
@@ -166,7 +172,7 @@ export function startPoller({
       } else {
         const names = scopes.get(shellId)
         scopes.delete(shellId)
-        for (const name of names ?? []) marks.delete(name)
+        for (const name of names ?? []) if (!isScoped(name)) marks.delete(name)
       }
       // Only the refreshed result may reach onSnapshot — never the cached pre-command snapshot.
       void tick()

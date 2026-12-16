@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/effect"
 import { Effect, Stream } from "effect"
-import { createShellEventHandler } from "./archive.ts"
+import { createShellEventHandler, createToolEventHandler } from "./archive.ts"
 import { cliLogLine, initCli } from "./cli.ts"
 import { startPoller } from "./poller.ts"
 import type { PollerHandle } from "./poller.ts"
@@ -39,15 +39,27 @@ export default Plugin.define({
         // Bridge from the Effect-free poller into the host's RPC stream; fires once per actual change.
         onSnapshot: (snapshot) => void Effect.runFork(registration.events.emit("updated", { snapshot })),
       })
-      // Host event surface, verified against @opencode/plugin dist/effect/event.d.ts and
-      // @opencode/client dist/effect/api/api.d.ts: ctx.event.subscribe accepts
-      // ["session.shell.started", "session.shell.ended"]; each event carries
-      // event.location?.directory plus event.data.shell: Shell.Info {id, status:
-      // "running"|"exited"|"timeout"|"killed", command, cwd, ...}.
-      // The subscription is the event-driven exception to the 10 s poll cadence: archive starts
-      // re-derive from the cached fetch immediately, mutating ends trigger one overlap-safe
-      // refresh. Hosts without ctx.event degrade silently to poll-only behavior. Forked into
-      // the plugin scope, the stream consumer is interrupted at plugin unload.
+      // Agent shell tool calls (verified on OpenCode 2.5.1: no session.shell.* events) are the
+      // primary archive signal. execute.before marks optimistically; execute.after clears or
+      // refreshes. The adapter never rejects — lookup failures are logged and the shell runs on.
+      const onToolEvent = createToolEventHandler({
+        directory: ctx.location.directory,
+        sessionDirectory: (sessionID) =>
+          // Tool hook IDs arrive unbranded; the session API wants its branded Session.ID.
+          Effect.runPromise(
+            ctx.session.get({ sessionID: sessionID as Parameters<typeof ctx.session.get>[0]["sessionID"] }),
+          ).then((session) => session.location.directory),
+        markArchive: poller.markArchive,
+        endArchive: poller.endArchive,
+        onError: (error) => void Effect.runFork(Effect.logWarning("OpenSpec archive observer failed", error)),
+      })
+      yield* ctx.tool.hook("execute.before", (event) => Effect.promise(() => onToolEvent(event, "start")))
+      yield* ctx.tool.hook("execute.after", (event) => Effect.promise(() => onToolEvent(event, "end")))
+
+      // Host shell events remain the fallback for hosts that emit them: same immediate
+      // mark/clear/refresh semantics as the tool hooks. Hosts without ctx.event degrade
+      // silently to the 10 s poll. Forked into the plugin scope, the stream consumer is
+      // interrupted at plugin unload.
       if (ctx.event !== undefined) {
         const onShellEvent = createShellEventHandler({
           directory: ctx.location.directory,
