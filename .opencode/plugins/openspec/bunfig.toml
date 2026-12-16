@@ -3,3 +3,8 @@
 # A hoisted (real-directory) layout is required for the plugin to load.
 [install]
 linker = "hoisted"
+
+# bun test otherwise resolves solid-js to its non-reactive server build and skips the
+# Solid JSX transform; the preload swaps in solid.js and compiles JSX for real reactivity.
+[test]
+preload = ["@opentui/solid/preload"]

@@ -1,3 +1,7 @@
+## Testing: every feature ships with headless tests run by CI
+
+All functionality must include thorough headless tests in the same change: unit tests for logic, and `@opentui/solid` `testRender` frame assertions for TUI rendering (no TTY or OpenCode host required). Cover every spec scenario the change touches, including error and empty states. Tests live in `.opencode/plugins/openspec/src/*.test.ts(x)`; CI runs `bun test` and `tsc --noEmit` on every PR and push to `develop`, so new test files are gated automatically. A feature whose tests are missing, skipped, or only runnable manually is incomplete.
+
 ## Rebuild the code-review-graph index at OpenSpec boundaries
 
 Run `code-review-graph build` (full index rebuild):
