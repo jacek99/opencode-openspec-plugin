@@ -1,0 +1,5 @@
+# OpenCode's embedded plugin runtime cannot resolve bare imports (e.g. @opencode/schema
+# from src/rpc.ts) through Bun's default isolated symlink-farm node_modules.
+# A hoisted (real-directory) layout is required for the plugin to load.
+[install]
+linker = "hoisted"

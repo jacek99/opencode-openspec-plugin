@@ -32,11 +32,13 @@ const isTaskStatus = (status: string): status is TaskStatus => TASK_STATUSES.has
 const isArtifactStatus = (status: string): status is ArtifactStatus => ARTIFACT_STATUSES.has(status)
 
 /** Fetch `list --json` + `status --all --json` in parallel and join them into proposals, most-current first (CLI sort kept). */
-export async function openspecRunner({ exec = spawnCli } = {}): Promise<FetchResult> {
+export async function openspecRunner(
+  { exec = spawnCli, cwd }: { exec?: Exec; cwd?: string } = {},
+): Promise<FetchResult> {
   try {
     const [listOut, statusOut] = await Promise.all([
-      exec(["list", "--json"]),
-      exec(["status", "--all", "--json"]),
+      exec(["list", "--json"], { cwd }),
+      exec(["status", "--all", "--json"], { cwd }),
     ])
     const list = JSON.parse(listOut.stdout) as ListEnvelope
     const statusAll = JSON.parse(statusOut.stdout) as StatusEnvelope
