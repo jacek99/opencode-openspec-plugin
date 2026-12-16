@@ -2,6 +2,9 @@
 
 All functionality must include thorough headless tests in the same change: unit tests for logic, and `@opentui/solid` `testRender` frame assertions for TUI rendering (no TTY or OpenCode host required). Cover every spec scenario the change touches, including error and empty states. Tests live in `.opencode/plugins/openspec/src/*.test.ts(x)`; CI runs `bun test` and `tsc --noEmit` on every PR and push to `develop`, so new test files are gated automatically. A feature whose tests are missing, skipped, or only runnable manually is incomplete.
 
+## Fresh worktree: install plugin deps first
+`node_modules/` is gitignored, so a fresh checkout or worktree starts without installed deps and the TUI plugin fails to load with `Cannot find package '@opencode/schema'`. Run `mise exec -- bun install` in `.opencode/plugins/openspec` before any test or typecheck run.
+
 ## Rebuild the code-review-graph index at OpenSpec boundaries
 
 Run `code-review-graph build` (full index rebuild):
