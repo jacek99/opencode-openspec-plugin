@@ -1,4 +1,4 @@
-import { Rpc } from "@opencode/schema/rpc"
+import { Rpc } from "@opencode/plugin/rpc"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import { isSnapshot, type Snapshot } from "./state.ts"
 

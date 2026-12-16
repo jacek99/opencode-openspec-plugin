@@ -16,7 +16,7 @@ context: |
   Tech stack (settled — constrain every artifact):
   - TypeScript plugin for OpenCode v2.5.x: server part via @opencode/plugin, TUI part
     via @opencode/plugin/tui (SolidJS + OpenTUI); sidebar via ui.slot
-    "sidebar.content", footer via "home.footer.status".
+    "sidebar.content", footer via "prompt.footer".
   - Data: shell out to the openspec CLI (>= 2.0.0) — `openspec list --json` joined
     with `openspec status --all --json` on name/changeName; no markdown parsing.
     State ladder and error envelopes are settled in docs/MVP.md.

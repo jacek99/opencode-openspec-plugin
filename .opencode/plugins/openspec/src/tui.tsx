@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 import type { LocationRef } from "@opencode/client"
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, For, onCleanup, Show } from "solid-js"
 import type { RGBA, TextNodeOptions } from "@opentui/core"
 import { openspecRpc } from "./rpc.ts"
 import { isSnapshot, type ProposalState, type ProposalView, type Snapshot } from "./state.ts"
@@ -11,6 +11,7 @@ const EMPTY_ROW = "No active proposals"
 const TITLE_EXPANDED = "▼ OpenSpec"
 const TITLE_COLLAPSED = "▶ OpenSpec"
 const BAR_CELLS = 10
+export const FOOTER_MAX_WIDTH = 40
 
 /** What the store needs from the RPC client: one method, one event. Structural so the
  * mocked-RPC tests can drive it without an OpenCode host. */
@@ -160,14 +161,67 @@ export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: Pane
   )
 }
 
+/** Footer message parts for the most-current proposal: its name plus, only in the Apply
+ * phase (apply or applying) with tasks, an `X/Y` counter after it. The name alone is cut
+ * so the whole message stays within FOOTER_MAX_WIDTH columns. */
+export function footerParts(proposal: ProposalView): { name: string; counter: string | null } {
+  const counter =
+    (proposal.state === "apply" || proposal.state === "applying") && proposal.totalTasks > 0
+      ? `${proposal.completedTasks}/${proposal.totalTasks}`
+      : null
+  const budget = FOOTER_MAX_WIDTH - (counter === null ? 0 : counter.length + 1)
+  return { name: truncateName(proposal.name, budget), counter }
+}
+
+/** Cuts `name` to `budget` code points with a trailing `…` — Array.from iterates code points,
+ * so a cut cannot split a surrogate pair. */
+export function truncateName(name: string, budget: number): string {
+  const chars = Array.from(name)
+  if (chars.length <= budget) return name
+  return `${chars.slice(0, Math.max(0, budget - 1)).join("")}…`
+}
+
+/** Pure map for the session footer row item — null whenever there is nothing to show
+ * (expanded panel, no-root, cli-unavailable, zero proposals); the sidebar owns every error.
+ * The box is opencode-quota's right-align idiom: grow to fill the row's remaining width,
+ * then justify to flex-end. Name in muted; the Apply-phase counter shares the sidebar
+ * bar color (barColor) so both surfaces tell the same story. Exported for the headless
+ * render tests, mirroring PanelContent. */
+export function FooterContent(snapshot: Snapshot, collapsed: boolean, theme: PanelTheme) {
+  if (!collapsed || snapshot.kind !== "ok") return null
+  const newest = snapshot.proposals[0]
+  if (newest === undefined) return null
+  const { name, counter } = footerParts(newest)
+  return (
+    <box flexDirection="row" justifyContent="flex-end" flexGrow={1000} flexShrink={1} minWidth={0} overflow="hidden">
+      <text wrapMode="none" selectable={false}>
+        <span style={{ fg: theme.text.muted } as Partial<TextNodeOptions>}>{counter === null ? name : `${name} `}</span>
+        {counter === null ? null : <span style={{ fg: barColor(theme) } as Partial<TextNodeOptions>}>{counter}</span>}
+      </text>
+    </box>
+  )
+}
+
 export default Plugin.define({
   id: "opencode-openspec",
   setup: (context) => {
     const [collapsed, setCollapsed] = createSignal(false)
+    // Count of our sidebar slot trees currently mounted. The host unmounts sidebar.content
+    // claims when the whole sidebar hides (Ctrl+X B), so the claim's mount lifecycle is the
+    // only observable for host visibility — the opencode-quota mechanism, count included:
+    // the host may call render() repeatedly, so a boolean could let a stale disposal beat a
+    // fresh mount.
+    const [sidebarMounts, setSidebarMounts] = createSignal(0)
+    const sidebarOnScreen = () => sidebarMounts() > 0
     const store = createSnapshotStore(context.client.rpc(openspecRpc), { location: context.location })
-    const removeSlot = context.ui.slot({
-      append: "sidebar.content",
-      render: () => (
+    // The host (v2.5.1 packages/tui/src/plugin/render.tsx) mounts each claim's render
+    // inside the slot's own subtree and disposes it with that subtree. We mirror
+    // opencode-quota's live-proven shape: its SidebarPanel registers this identical
+    // cleanup in the component body.
+    const SidebarSlot = () => {
+      setSidebarMounts((n) => n + 1)
+      onCleanup(() => setSidebarMounts((n) => n - 1))
+      return (
         // Show's function-child receives an ACCESSOR, not the value — that was the
         // `snapshot.proposals.length` crash. Plain children instead: the children getter
         // re-evaluates with these signal reads tracked (the opencode-quota idiom).
@@ -176,6 +230,27 @@ export default Plugin.define({
             const snapshot = store.snapshot()
             if (!snapshot) return null
             return PanelContent(snapshot, collapsed(), context.theme, () => setCollapsed(!collapsed()))
+          })()}
+        </Show>
+      )
+    }
+    const removeSlot = context.ui.slot({
+      append: "sidebar.content",
+      render: () => <SidebarSlot />,
+    })
+    // Second contribution from the same store and collapse signal: the footer fallback.
+    // The row slot, not the `.status` sub-slot: `.status` renders between the host's own
+    // status items, while appends to the row land after them (quota's lower-right spot).
+    // Same accessor-vs-plain-children idiom as the sidebar slot above.
+    const removeFooterSlot = context.ui.slot({
+      append: "prompt.footer",
+      render: () => (
+        <Show when={store.snapshot()}>
+          {(() => {
+            const snapshot = store.snapshot()
+            if (!snapshot) return null
+            // Collapsed panel OR host sidebar hidden — either way the panel is off screen.
+            return FooterContent(snapshot, collapsed() || !sidebarOnScreen(), context.theme)
           })()}
         </Show>
       ),
@@ -195,6 +270,7 @@ export default Plugin.define({
     }))
     return () => {
       removeSlot()
+      removeFooterSlot()
       store.unsubscribe()
     }
   },
