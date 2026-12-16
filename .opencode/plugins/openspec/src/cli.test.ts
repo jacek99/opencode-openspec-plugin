@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { cliLogLine, cliStatus, initCli } from "./cli.ts"
+import { cliLogLine, initCli } from "./cli.ts"
 import type { Exec } from "./cli.ts"
 
 const stub = (stdout: string, exitCode = 0): Exec => async () => ({ stdout, exitCode })
@@ -8,15 +8,10 @@ const throwing: Exec = async () => {
 }
 
 describe("initCli", () => {
-  test("reports unavailable before any probe has run", () => {
-    expect(cliStatus()).toEqual({ kind: "cli-unavailable" })
-  })
-
   test("accepts supported CLI versions", async () => {
     for (const version of ["2.4.1", "1.17.0", "1.11.0"]) {
       const status = await initCli({ exec: stub(version) })
       expect(status).toEqual({ kind: "ok", version })
-      expect(cliStatus()).toEqual({ kind: "ok", version })
     }
   })
 
@@ -24,7 +19,6 @@ describe("initCli", () => {
     for (const version of ["1.10.9", "3.0.0"]) {
       const status = await initCli({ exec: stub(version) })
       expect(status).toEqual({ kind: "cli-unavailable" })
-      expect(cliStatus()).toEqual({ kind: "cli-unavailable" })
     }
   })
 

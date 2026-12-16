@@ -2,16 +2,16 @@
 
 ## Purpose
 
-The persistent OpenCode sidebar panel that surfaces active OpenSpec proposals: per-proposal rows with state and progress, a collapsed one-line summary, the palette command that switches between them, and the empty and error surfaces when OpenSpec data cannot be shown.
+The persistent OpenCode sidebar panel that surfaces active OpenSpec proposals: a quota-style title bar, per-proposal rows with state and progress, a collapsed detail line, the palette command that switches between them, and the empty and error surfaces when OpenSpec data cannot be shown.
 
 ## ADDED Requirements
 
 ### Requirement: Sidebar panel lists active proposals
-When OpenCode runs at an OpenSpec root with active proposals, the plugin SHALL render a persistent panel inside the host sidebar with one two-line row per active proposal, in snapshot order (most-current first). The first line SHALL show the full proposal name with the `▸` marker only on the most-current row; the second line SHALL show the state label, then the progress bar with its `X/Y` count when the proposal has tasks; the host clips overflow.
+When OpenCode runs at an OpenSpec root with active proposals, the plugin SHALL render a sidebar panel led by a title line `▼ OpenSpec` (disclosure triangle + plugin name), then one two-line row per active proposal in snapshot order (most-current first). Each row's first line SHALL show the full proposal name with `▸` only on the most-current row; the second line the state label, then the bar with its `X/Y` count when the proposal has tasks. The host clips overflow.
 
 #### Scenario: Rows match the snapshot
 - **WHEN** the snapshot contains N active proposals
-- **THEN** the panel renders exactly N two-line rows in snapshot order, with only the first row marked `▸`
+- **THEN** the panel renders the title line and exactly N two-line rows in snapshot order, with only the first row marked `▸`
 
 #### Scenario: Long proposal names
 - **WHEN** a proposal name is longer than the available sidebar width
@@ -39,41 +39,37 @@ Each row SHALL display the proposal's completed/total task progress as a bar wit
 - **WHEN** a proposal has no tasks
 - **THEN** its row renders no bar and no count
 
-### Requirement: Collapsed summary line
-When the panel is collapsed, the plugin SHALL render a single line showing the most-current proposal as `OpenSpec ▸ <name> <X/Y>` instead of the proposal rows. The count SHALL be omitted when that proposal has no tasks.
+### Requirement: Collapsed detail line
+When the panel is collapsed, the plugin SHALL render the title line reading `▶ OpenSpec`, and underneath it the most-current proposal's state label and name as a single line, e.g. `Apply sidebar-panel-proposals-list`. With no active proposals, the title line SHALL render alone.
 
 #### Scenario: Collapse with active proposals
-- **WHEN** the panel is collapsed and the newest proposal is `add-ci` at 2/7
-- **THEN** the panel renders one line reading `OpenSpec ▸ add-ci 2/7`
-
-#### Scenario: Collapse with no tasks on the newest proposal
-- **WHEN** the panel is collapsed and the newest proposal has no tasks
-- **THEN** the panel renders `OpenSpec ▸ <name>` without a count
+- **WHEN** the panel is collapsed and the newest proposal is `add-ci` in state Apply
+- **THEN** the panel renders `▶ OpenSpec` and one detail line reading `Apply add-ci`
 
 #### Scenario: Collapse with no active proposals
 - **WHEN** the panel is collapsed and there are no active proposals
-- **THEN** the panel renders nothing
+- **THEN** the panel renders the title line and no detail line
 
 ### Requirement: Collapse toggle command
-The plugin SHALL register a palette command `OpenSpec: Toggle Sidebar` that toggles the panel between expanded and collapsed. The command SHALL have no keybind and no slash alias; the panel SHALL start expanded, and the collapse state SHALL live only for the current session.
+The plugin SHALL register a palette command `OpenSpec: Toggle Sidebar` that toggles the panel between expanded and collapsed; clicking the panel's title line SHALL toggle as well (opencode-quota's affordance). The command SHALL have no keybind and no slash alias; the panel SHALL start expanded, and the collapse state SHALL live only for the current session.
 
 #### Scenario: Toggle from the palette
 - **WHEN** the user runs `OpenSpec: Toggle Sidebar` from the command palette
-- **THEN** the panel switches between the expanded rows and the collapsed summary line
+- **THEN** the panel switches between the expanded rows and the collapsed detail line
 
 #### Scenario: Session-only collapse
 - **WHEN** the panel is collapsed and OpenCode restarts
 - **THEN** the panel starts expanded again
 
 ### Requirement: Empty state row
-When expanded at an OpenSpec root with no active proposals, the panel SHALL render a `No active proposals` row.
+When expanded at an OpenSpec root with no active proposals, the panel SHALL render the title line and a `No active proposals` row.
 
 #### Scenario: No active changes
 - **WHEN** the snapshot reports zero active proposals and the panel is expanded
-- **THEN** the panel renders one `No active proposals` row
+- **THEN** the panel renders the title line and one `No active proposals` row
 
 ### Requirement: CLI-unavailable error row
-When the openspec CLI is missing, crashing, or unsupported, the panel SHALL render one error row reading `openspec CLI unavailable (requires >= 1.11.0 < 3)`, in both expanded and collapsed states.
+When the openspec CLI is missing, crashing, or unsupported, the panel SHALL render the title line and one error row reading `openspec CLI unavailable (requires >= 1.11.0 < 3)`, in both expanded and collapsed states.
 
 #### Scenario: CLI unavailable while expanded
 - **WHEN** the snapshot kind is CLI-unavailable and the panel is expanded
@@ -95,7 +91,7 @@ The panel SHALL reflect the current snapshot; updates SHALL appear without resta
 
 #### Scenario: A proposal completes its tasks
 - **WHEN** a poll produces a snapshot where a proposal's state changed from Apply to Ready to archive
-- **THEN** the panel re-renders with that proposal's new state label and green bar
+- **THEN** the panel re-renders with that proposal's new state label and full bar
 
 #### Scenario: Update arrives during initial load
 - **WHEN** an `updated` event arrives while the initial `get()` call is pending

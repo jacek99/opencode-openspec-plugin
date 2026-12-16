@@ -7,6 +7,9 @@ import { isSnapshot, type ProposalState, type ProposalView, type Snapshot } from
 
 const ERROR_ROW = "openspec CLI unavailable (requires >= 1.11.0 < 3)"
 const EMPTY_ROW = "No active proposals"
+// opencode-quota's exact disclosure triangles (U+25BC expanded / U+25B6 collapsed).
+const TITLE_EXPANDED = "▼ OpenSpec"
+const TITLE_COLLAPSED = "▶ OpenSpec"
 const BAR_CELLS = 10
 
 /** What the store needs from the RPC client: one method, one event. Structural so the
@@ -28,10 +31,13 @@ export function createSnapshotStore(
   let stopped = false
   let retry: ReturnType<typeof setTimeout> | undefined
   const unsubscribe = rpc.events.on("updated", (event) => {
+    const value: unknown = event.data?.snapshot
+    // Only a consumed event may kill the get path: a malformed one must leave the
+    // in-flight get (and its retry) alive, or the panel could stay empty forever.
+    if (!isSnapshot(value)) return
     superseded = true
     clearTimeout(retry)
-    const value: unknown = event.data?.snapshot
-    if (isSnapshot(value)) setSnapshot(value)
+    setSnapshot(value)
   })
   const fetchOnce = () => {
     // Dispatch is project-scoped: without the location ref the daemon resolves the call
@@ -84,15 +90,6 @@ function barColor(theme: BarTheme): string | RGBA {
   return theme.text.feedback.success.base
 }
 
-/** The collapsed panel's single line: newest proposal (snapshot order = most-current first),
- * count omitted when it has no tasks; null when there is nothing to summarize. */
-export function collapsedSummary(proposals: readonly ProposalView[]): string | null {
-  const newest = proposals[0]
-  if (!newest) return null
-  const count = newest.totalTasks === 0 ? "" : ` ${newest.completedTasks}/${newest.totalTasks}`
-  return `OpenSpec ▸ ${newest.name}${count}`
-}
-
 function proposalRow(proposal: ProposalView, theme: BarTheme) {
   const bar = progressBar(proposal)
   return (
@@ -115,17 +112,40 @@ function proposalRow(proposal: ProposalView, theme: BarTheme) {
 }
 
 /** Pure map from Snapshot × collapsed to panel content — everything the panel shows is decided here. */
-function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: BarTheme) {
+function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: BarTheme, onToggle: () => void) {
   if (snapshot.kind === "no-root") return null
-  if (snapshot.kind === "cli-unavailable") return <text>{ERROR_ROW}</text>
-  if (collapsed) {
-    const summary = collapsedSummary(snapshot.proposals)
-    return summary === null ? null : <text>{summary}</text>
+  const title = (
+    <text wrapMode="none" selectable={false} onMouseDown={onToggle}>
+      {collapsed ? TITLE_COLLAPSED : TITLE_EXPANDED}
+    </text>
+  )
+  if (snapshot.kind === "cli-unavailable") {
+    return (
+      <box>
+        {title}
+        <text wrapMode="none" selectable={false}>{ERROR_ROW}</text>
+      </box>
+    )
   }
-  if (snapshot.proposals.length === 0) return <text>{EMPTY_ROW}</text>
+  if (collapsed) {
+    const newest = snapshot.proposals[0]
+    return (
+      <box>
+        {title}
+        {newest === undefined ? null : (
+          <text wrapMode="none" selectable={false}>{`${stateLabel(newest.state)} ${newest.name}`}</text>
+        )}
+      </box>
+    )
+  }
   return (
     <box>
-      <For each={snapshot.proposals}>{(proposal) => proposalRow(proposal, theme)}</For>
+      {title}
+      {snapshot.proposals.length === 0 ? (
+        <text wrapMode="none" selectable={false}>{EMPTY_ROW}</text>
+      ) : (
+        <For each={snapshot.proposals}>{(proposal) => proposalRow(proposal, theme)}</For>
+      )}
     </box>
   )
 }
@@ -145,7 +165,7 @@ export default Plugin.define({
           {(() => {
             const snapshot = store.snapshot()
             if (!snapshot) return null
-            return PanelContent(snapshot, collapsed(), context.theme)
+            return PanelContent(snapshot, collapsed(), context.theme, () => setCollapsed(!collapsed()))
           })()}
         </Show>
       ),

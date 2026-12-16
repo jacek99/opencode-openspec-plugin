@@ -10,13 +10,11 @@ export const spawnCli: Exec = async (args, options) => {
 
 export type CliStatus = { kind: "ok"; version: string } | { kind: "cli-unavailable" }
 
-let session: CliStatus | undefined
-
 // Supported range >= 1.11.0 < 3: 1.11.0 added `status --all`, 2.x is current.
 const isSupported = (major: number, minor: number): boolean =>
   major === 2 || (major === 1 && minor >= 11)
 
-/** Probe the openspec CLI once and cache the result for the session. */
+/** Probe the openspec CLI once per plugin load. */
 export async function initCli({ exec = spawnCli } = {}): Promise<CliStatus> {
   let status: CliStatus = { kind: "cli-unavailable" }
   try {
@@ -28,7 +26,6 @@ export async function initCli({ exec = spawnCli } = {}): Promise<CliStatus> {
   } catch {
     // spawn failure (openspec not on PATH) → unavailable
   }
-  session = status
   return status
 }
 
@@ -37,8 +34,3 @@ export const cliLogLine = (status: CliStatus): string =>
   status.kind === "ok"
     ? `[openspec] openspec CLI ${status.version}`
     : "[openspec] openspec CLI unavailable"
-
-/** Cached session status; unavailable until initCli succeeds. */
-export function cliStatus(): CliStatus {
-  return session ?? { kind: "cli-unavailable" }
-}

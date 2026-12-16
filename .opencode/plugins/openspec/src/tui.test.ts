@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { LocationRef } from "@opencode/client"
-import { collapsedSummary, createSnapshotStore, progressBar, stateLabel } from "./tui.tsx"
+import { createSnapshotStore, progressBar, stateLabel } from "./tui.tsx"
 import type { ProposalView, Snapshot } from "./state.ts"
 
 const view = (overrides: Partial<ProposalView>): ProposalView => ({
@@ -99,6 +99,15 @@ describe("createSnapshotStore", () => {
     expect(store.snapshot()).toEqual(okSnapshot("good"))
   })
 
+  test("a malformed event leaves the in-flight get alive to populate", async () => {
+    const rpc = fakeRpc()
+    const store = createSnapshotStore(rpc)
+    rpc.emit({ kind: "ok" } as Snapshot)
+    rpc.resolveGet(okSnapshot("from-get"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("from-get"))
+  })
+
   test("a rejected get retries until it resolves, covering the host's lazy-load race", async () => {
     let calls = 0
     const store = createSnapshotStore(
@@ -162,19 +171,5 @@ describe("progressBar", () => {
 
   test("hidden when the proposal has no tasks", () => {
     expect(progressBar(view({ completedTasks: 0, totalTasks: 0 }))).toBeNull()
-  })
-})
-
-describe("collapsedSummary", () => {
-  test("newest proposal with its task count", () => {
-    expect(collapsedSummary([view({ name: "add-ci", mostCurrent: true })])).toBe("OpenSpec ▸ add-ci 2/7")
-  })
-
-  test("omits the count when the newest proposal has no tasks", () => {
-    expect(collapsedSummary([view({ completedTasks: 0, totalTasks: 0 })])).toBe("OpenSpec ▸ add-ci")
-  })
-
-  test("nothing to summarize with zero active proposals", () => {
-    expect(collapsedSummary([])).toBeNull()
   })
 })
