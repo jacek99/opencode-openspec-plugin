@@ -35,7 +35,7 @@ const CORE_ARTIFACTS: readonly string[] = ["proposal", "specs", "tasks"]
 const coreArtifactsDone = (proposal: Proposal): boolean =>
   CORE_ARTIFACTS.every((id) => proposal.artifacts.some((artifact) => artifact.id === id && artifact.status === "done"))
 
-// A live heartbeat upgrades only the in-progress rung; every other rung ignores it.
+// A live session apply mark (openspec-apply-change skill) upgrades only the in-progress rung.
 const stateOf = (proposal: Proposal, applying: boolean): ProposalState => {
   switch (proposal.taskStatus) {
     case "complete":

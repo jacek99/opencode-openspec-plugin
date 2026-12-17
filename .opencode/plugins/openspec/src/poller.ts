@@ -7,7 +7,7 @@ import type { ArchiveEnd, ArchiveStart } from "./archive.ts"
 export const POLL_INTERVAL_MS = 10_000
 // An archive mark lives at most this long without a matching start re-touching it; swept on poll ticks.
 export const ARCHIVE_MARK_TTL_MS = 5 * 60_000
-// A task heartbeat older than this reads as stale progress, not active work; swept on poll ticks.
+// An apply mark quiet for this long reads as stale; liveness is computed per derivation, never swept.
 export const APPLY_TTL_MS = 10 * 60_000
 
 export type Fetch = () => Promise<FetchResult>
@@ -41,8 +41,9 @@ export type PollerOptions = {
  * successful fetch (absent names are dropped, so a recreated change never inherits an old mark)
  * and sweeps marks idle beyond `ARCHIVE_MARK_TTL_MS`.
  *
- * Apply heartbeats are the third input: a completedTasks delta between adjacent ok fetches keeps
- * a change `applying` for `APPLY_TTL_MS`, with the same drop-on-vanish and sweep rules as marks.
+ * Apply marks are the third input: a live openspec-apply-change activation keeps its bound change
+ * `applying` while the session has an open execution or stayed active within `APPLY_TTL_MS`.
+ * Liveness is computed per derivation (never swept); a bound change name drops when it vanishes.
  */
 export function startPoller({
   fetch = openspecRunner,
@@ -58,8 +59,11 @@ export function startPoller({
   let cache: Snapshot | undefined
   let cacheKey: string | undefined
   const marks = new Map<string, number>()
-  // Heartbeats per name: completedTasks moved between adjacent ok fetches. TTL-only, never shell-cleared.
-  const applyTicks = new Map<string, number>()
+  // Apply marks per session: an openspec-apply-change activation resets the entry; the first
+  // --change command of that activation binds it. Liveness is computed per derivation, never swept.
+  const applySessions = new Map<string, { bound: string | undefined; lastActive: number }>()
+  // Every session with an open execution: one may start before its session is marked.
+  const openExecutions = new Set<string>()
   // Shells keep the exact names they marked so a classic archive end clears just its own scope.
   const scopes = new Map<string, readonly string[]>()
   let cancelTimer: (() => void) | undefined
@@ -76,10 +80,19 @@ export function startPoller({
     onSnapshot(snapshot)
   }
 
+  // A bound change is applying while its session executes or stayed active within the TTL window.
+  const applyNames = (): Set<string> => {
+    const names = new Set<string>()
+    for (const [sessionID, entry] of applySessions) {
+      if (entry.bound === undefined) continue
+      if (openExecutions.has(sessionID) || now() - entry.lastActive < APPLY_TTL_MS) names.add(entry.bound)
+    }
+    return names
+  }
   // Emit current truth: the last fetch re-derived with live marks. No-op before the first cycle.
   const emitCurrent = (): void => {
     if (lastFetch === undefined) return
-    publish(deriveState(lastFetch, new Set(marks.keys()), new Set(applyTicks.keys())))
+    publish(deriveState(lastFetch, new Set(marks.keys()), applyNames()))
   }
 
   // A classic end clears a name only when no other scope (e.g. duplicate tool + host start) still references it.
@@ -111,28 +124,21 @@ export function startPoller({
         for (const name of marks.keys()) {
           if (!fetchResult.proposals.some((proposal) => proposal.name === name)) marks.delete(name)
         }
-        // Heartbeat: completedTasks moved vs the previous fetch — compared only when both are ok,
-        // so the first fetch has no baseline and any failed fetch resets it.
-        if (lastFetch?.kind === "ok") {
-          for (const proposal of fetchResult.proposals) {
-            const previous = lastFetch.proposals.find((prior) => prior.name === proposal.name)
-            if (previous !== undefined && previous.completedTasks !== proposal.completedTasks) {
-              applyTicks.set(proposal.name, now())
-            }
+        // An apply mark dies with its bound change; a recreated name never inherits it.
+        for (const [sessionID, entry] of applySessions) {
+          if (
+            entry.bound !== undefined &&
+            !fetchResult.proposals.some((proposal) => proposal.name === entry.bound)
+          ) {
+            applySessions.delete(sessionID)
           }
-        }
-        for (const name of applyTicks.keys()) {
-          if (!fetchResult.proposals.some((proposal) => proposal.name === name)) applyTicks.delete(name)
         }
       }
       for (const [name, touched] of marks) {
         if (now() - touched > ARCHIVE_MARK_TTL_MS) marks.delete(name)
       }
-      for (const [name, touched] of applyTicks) {
-        if (now() - touched > APPLY_TTL_MS) applyTicks.delete(name)
-      }
       lastFetch = fetchResult
-      publish(deriveState(fetchResult, new Set(marks.keys()), new Set(applyTicks.keys())))
+      publish(deriveState(fetchResult, new Set(marks.keys()), applyNames()))
       resolveReady()
     } finally {
       inFlight = false
@@ -176,6 +182,27 @@ export function startPoller({
       }
       // Only the refreshed result may reach onSnapshot — never the cached pre-command snapshot.
       void tick()
+    },
+    markApply: (sessionID: string): void => {
+      // A reactivation resets any earlier binding: the new activation may target another change.
+      applySessions.set(sessionID, { bound: undefined, lastActive: now() })
+      emitCurrent()
+    },
+    bindApply: (sessionID: string, name: string): void => {
+      const entry = applySessions.get(sessionID)
+      if (entry === undefined || entry.bound !== undefined) return
+      entry.bound = name
+      emitCurrent()
+    },
+    executionStarted: (sessionID: string): void => {
+      openExecutions.add(sessionID)
+      if (applySessions.has(sessionID)) emitCurrent()
+    },
+    executionEnded: (sessionID: string): void => {
+      // Ending only starts the grace window: open → quiet never flips a live mark off.
+      openExecutions.delete(sessionID)
+      const entry = applySessions.get(sessionID)
+      if (entry !== undefined) entry.lastActive = now()
     },
   }
 }

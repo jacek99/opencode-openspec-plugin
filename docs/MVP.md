@@ -11,7 +11,7 @@ An OpenCode TUI plugin that surfaces OpenSpec proposals natively:
 
 1. List active (non-archived) proposals in a sidebar panel.
 2. Mark the most-current proposal (newest modified).
-3. Show each proposal's state: **Explore / Propose / Apply**.
+3. Show each proposal's state: **Explore / Propose / Ready to apply**.
 4. Show an X/Y progress bar per proposal — yellow while in progress, green when complete/ready to archive.
 5. When the sidebar is collapsed/closed, show the most recent proposal in the status bar (space permitting).
 6. The sidebar panel is collapsible (like the OpenCode Quota plugin).
@@ -40,16 +40,16 @@ Per active change, joined from the two CLI calls:
 
 ```
 Ready to archive  taskStatus == "complete"
-Apply             taskStatus == "in-progress"
+Ready to apply    taskStatus == "in-progress"
 Propose           taskStatus == "no-tasks" AND artifacts proposal+specs+tasks all "done"
 Explore           anything else
 ```
 
-- **Applying upgrade**: `Apply` upgrades to **Applying** while the change's task heartbeat is live — its `completedTasks` moved between adjacent successful polls, either direction — and falls back to `Apply` after **10 minutes** without movement.
+- **Applying upgrade**: `Ready to apply` upgrades to **Applying...** while a live apply mark is bound to the change — set when the `openspec-apply-change` skill activates in the project directory, and bound by that session's first openspec command carrying `--change <name>` (only the bound change upgrades, regardless of task counts). The mark is live while its session has an execution open, or within **10 minutes** of its last activity; a later execution in the same session re-arms it. An interrupted apply rests at `Ready to apply`.
 
 - **Most-current marker** = first entry of `list --json` (the CLI sorts most-recent-first by `lastModified`). Used for the sidebar marker and the status-bar fallback.
 - **Progress bar** = `completedTasks/totalTasks`; yellow when `in-progress`, green when `complete`; hidden when `totalTasks == 0`.
-- Edge cases: zero-checkbox `tasks.md` → `no-tasks` + artifact `done` → **Propose**; tasks checked while specs incomplete (out-of-flow edit) → task status wins → **Apply**; partially-ready artifacts → **Explore**.
+- Edge cases: zero-checkbox `tasks.md` → `no-tasks` + artifact `done` → **Propose**; tasks checked while specs incomplete (out-of-flow edit) → task status wins → **Ready to apply**; partially-ready artifacts → **Explore**.
 
 **Error surface** (verified on 2.0.0):
 

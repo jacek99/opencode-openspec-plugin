@@ -1,0 +1,4 @@
+# Installs the OpenCode plugin's deps whenever a worktree is created.
+# node_modules is gitignored, so every fresh worktree needs this for the
+# plugin's TUI leg and the bun test / tsc gate (sub-second via bun's hardlink cache).
+pre-start = "sh -c 'cd .opencode/plugins/openspec && mise exec -- bun install'"

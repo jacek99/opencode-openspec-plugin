@@ -56,7 +56,7 @@ describe("PanelContent", () => {
     const frame = t.captureCharFrame()
     expect(frame).toContain("▼ OpenSpec")
     expect(frame).toContain("▸ add-ci")
-    expect(frame).toContain("Apply")
+    expect(frame).toContain("Ready to apply")
     expect(frame).toContain("▕███░░░░░░░▏ 2/7")
     expect(frame).toContain("older")
     expect(frame).not.toContain("▸ older")
@@ -71,7 +71,7 @@ describe("PanelContent", () => {
       view({ name: "r", state: "ready-to-archive", completedTasks: 0, totalTasks: 0 }),
     ]))
     const frame = t.captureCharFrame()
-    for (const label of ["Explore", "Propose", "Apply", "Ready to archive"]) expect(frame).toContain(label)
+    for (const label of ["Explore", "Propose", "Ready to apply", "Ready to archive"]) expect(frame).toContain(label)
   })
 
   test("an archiving proposal renders the Archiving... label in both panel modes", async () => {
@@ -128,17 +128,17 @@ test("every visible text is pinned to a theme token, matching the built-in sideb
 
     const collapsed = await renderPanel(ok([view({ name: "add-ci", mostCurrent: true })]), true)
     expect(fg(collapsed, "▶ OpenSpec").equals(RGBA.fromHex(theme.text.base))).toBe(true)
-    expect(fg(collapsed, "Apply add-ci").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    expect(fg(collapsed, "Ready to apply add-ci").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
 
     // The no-tasks branch renders its own label span (no bar sibling) — same muted token.
     const noTasks = await renderPanel(ok([view({ name: "add-ci", completedTasks: 0, totalTasks: 0 })]))
-    expect(fg(noTasks, "Apply").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    expect(fg(noTasks, "Ready to apply").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
   })
 
   test("a proposal without tasks renders the state label with no bar", async () => {
     const t = await renderPanel(ok([view({ name: "add-ci", completedTasks: 0, totalTasks: 0 })]))
     const frame = t.captureCharFrame()
-    expect(frame).toContain("Apply")
+    expect(frame).toContain("Ready to apply")
     expect(frame).not.toContain("▕")
   })
 
@@ -154,7 +154,7 @@ test("every visible text is pinned to a theme token, matching the built-in sideb
     ]), true)
     const frame = t.captureCharFrame()
     expect(frame).toContain("▶ OpenSpec")
-    expect(frame).toContain("Apply add-ci")
+    expect(frame).toContain("Ready to apply add-ci")
     expect(frame).not.toContain("older")
     expect(frame).not.toContain("▼")
   })
@@ -335,7 +335,7 @@ describe("Plugin setup", () => {
 
     layer.commands[0].run()
     // One signal, two consumers: both surfaces flip in the same frame.
-    await t.waitForFrame((frame) => frame.includes("▶ OpenSpec") && frame.includes("Apply add-ci") && frame.includes("add-ci 2/7"))
+    await t.waitForFrame((frame) => frame.includes("▶ OpenSpec") && frame.includes("Ready to apply add-ci") && frame.includes("add-ci 2/7"))
 
     await t.mockMouse.click(0, 0) // title line toggles too
     await t.waitForFrame((frame) => frame.includes("▼ OpenSpec") && !frame.includes("add-ci 2/7"))

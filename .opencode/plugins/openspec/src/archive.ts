@@ -11,7 +11,7 @@ const VALUE_OPTIONS = new Set(["--store"])
 
 const FD_DUPLICATION = /^\d*[<>]&(?:\d+|-)$/
 
-function tokens(command: string): string[] {
+export function tokens(command: string): string[] {
   return (command.match(/"[^"]*"|'[^']*'|\S+/g) ?? [])
     .filter((token) => !FD_DUPLICATION.test(token))
     .map((token) =>
@@ -26,7 +26,7 @@ const LEADING_RESERVED = /^(?:\s*(?:if|then|elif|else|while|until|do)(?=\s))+/
 
 // Split on unquoted control operators, preserving quoted text and backslash escapes.
 // Not a shell parser: substitution and wrappers stay poll-only by design.
-function commandSegments(command: string): string[] {
+export function commandSegments(command: string): string[] {
   const segments: string[] = []
   let current = ""
   const push = (): void => {
@@ -155,12 +155,14 @@ export function createToolEventHandler({
   sessionDirectory,
   markArchive,
   endArchive,
+  onShellCommand,
   onError,
 }: {
   directory: string
   sessionDirectory: (sessionID: string) => Promise<string>
   markArchive: (start: ArchiveStart, shellId: string) => void
   endArchive: (end: ArchiveEnd, shellId: string) => void
+  onShellCommand?: (sessionID: string, command: string) => void
   onError: (error: unknown) => void
 }) {
   return async (event: ToolEvent, phase: ToolPhase): Promise<void> => {
@@ -170,6 +172,9 @@ export function createToolEventHandler({
       const { command, workdir } = event.input as Record<string, unknown>
       if (typeof command !== "string") return
       if (workdir !== undefined && typeof workdir !== "string") return
+      // Non-archive observers (the apply binder) must see non-archive commands too, so they
+      // ride before the archive-shaped early return; bindApply keeps the first bind only.
+      if (onShellCommand !== undefined) onShellCommand(event.sessionID, command)
       // Only archive-shaped commands pay the session lookup; every other shell call returns here.
       const action = phase === "start" ? matchArchiveStart(command) : matchArchiveEnd(command)
       if (action === undefined) return
