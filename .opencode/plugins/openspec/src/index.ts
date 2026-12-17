@@ -1,7 +1,8 @@
 import { Plugin } from "@opencode/plugin/effect"
-import { Effect, Stream } from "effect"
-import { createApplyBinder, createSessionEventRouter, createSkillEventHandler } from "./apply.ts"
-import { createShellEventHandler, createToolEventHandler } from "./archive.ts"
+import { Effect } from "effect"
+import { createPromptHandler, createSessionBinder } from "./skills.ts"
+import { createToolEventHandler } from "./archive.ts"
+import type { ToolEvent } from "./archive.ts"
 import { cliLogLine, initCli } from "./cli.ts"
 import { startPoller } from "./poller.ts"
 import type { PollerHandle } from "./poller.ts"
@@ -40,9 +41,11 @@ export default Plugin.define({
         // Bridge from the Effect-free poller into the host's RPC stream; fires once per actual change.
         onSnapshot: (snapshot) => void Effect.runFork(registration.events.emit("updated", { snapshot })),
       })
-      // Agent shell tool calls (verified on OpenCode 2.5.1: no session.shell.* events) are the
-      // primary archive signal. execute.before marks optimistically; execute.after clears or
-      // refreshes. The adapter never rejects — lookup failures are logged and the shell runs on.
+
+      // Agent shell tool calls are the archive and bind signal: execute.before marks optimistically,
+      // execute.after clears or refreshes. Every tool call is also the session's liveness heartbeat —
+      // an open tool keeps a marked session's phase live, and the call's end starts the quiet-window
+      // grace. The adapter never rejects — lookup failures are logged and the shell runs on.
       // Tool hook IDs arrive unbranded; the session API wants its branded Session.ID.
       const sessionDirectory = (sessionID: string) =>
         Effect.runPromise(
@@ -51,58 +54,35 @@ export default Plugin.define({
       const onToolEvent = createToolEventHandler({
         directory: ctx.location.directory,
         sessionDirectory,
-        // The same shell commands also bind an apply-marked session to the change its
-        // openspec commands name; bindApply keeps the first bind per activation only.
-        onShellCommand: createApplyBinder({ bindApply: poller.bindApply }),
+        // The same shell commands also bind a marked session to the change its openspec
+        // commands name; bindSession binds an unbound mark and rebinds on a differing name.
+        onShellCommand: createSessionBinder({ bind: poller.bindSession }),
         markArchive: poller.markArchive,
         endArchive: poller.endArchive,
         onError: (error) => void Effect.runFork(Effect.logWarning("OpenSpec archive observer failed", error)),
       })
-      yield* ctx.tool.hook("execute.before", (event) => Effect.promise(() => onToolEvent(event, "start")))
-      yield* ctx.tool.hook("execute.after", (event) => Effect.promise(() => onToolEvent(event, "end")))
-
-      // Host shell events remain the fallback for hosts that emit them: same immediate
-      // mark/clear/refresh semantics as the tool hooks. The second subscription carries
-      // apply marks (skill activations + execution liveness); hosts without ctx.event
-      // never show an "Applying..." row — accepted in design. Forked into the plugin
-      // scope, the stream consumer is interrupted at plugin unload.
-      if (ctx.event !== undefined) {
-        const onShellEvent = createShellEventHandler({
-          directory: ctx.location.directory,
-          markArchive: poller.markArchive,
-          endArchive: poller.endArchive,
-        })
-        const onSessionEvent = createSessionEventRouter({
-          onSkillEvent: createSkillEventHandler({
-            directory: ctx.location.directory,
-            sessionDirectory,
-            markApply: poller.markApply,
-            onError: (error) => void Effect.runFork(Effect.logWarning("OpenSpec apply observer failed", error)),
-          }),
-          onExecutionStarted: poller.executionStarted,
-          onExecutionEnded: poller.executionEnded,
-        })
-        yield* Effect.forkScoped(
-          Stream.runForEach(
-            ctx.event.subscribe({ types: ["session.shell.started", "session.shell.ended"] }),
-            (event) => Effect.sync(() => onShellEvent(event)),
-          ),
-        )
-        yield* Effect.forkScoped(
-          Stream.runForEach(
-            ctx.event.subscribe({
-              types: [
-                "session.skill.activated",
-                "session.execution.started",
-                "session.execution.succeeded",
-                "session.execution.failed",
-                "session.execution.interrupted",
-              ],
-            }),
-            (event) => Effect.sync(() => onSessionEvent(event)),
-          ),
-        )
+      const onToolStart = (event: ToolEvent) => {
+        poller.executionStarted(event.sessionID)
+        return onToolEvent(event, "start")
       }
+      const onToolEnd = (event: ToolEvent) => {
+        poller.executionEnded(event.sessionID)
+        return onToolEvent(event, "end")
+      }
+      yield* ctx.tool.hook("execute.before", (event) => Effect.promise(() => onToolStart(event)))
+      yield* ctx.tool.hook("execute.after", (event) => Effect.promise(() => onToolEnd(event)))
+
+      // Prompt admission is the skill-invocation signal: the host runs this hook on the
+      // session's next user message, before skill resolution, carrying the selected skill
+      // ids. Hooks are location-scoped (after the session's location plugins are ready),
+      // so no directory check is needed.
+      const onPrompt = createPromptHandler({ markSkill: poller.markSkill })
+      yield* ctx.session.hook("prompt", (event) => Effect.sync(() => onPrompt(event)))
+
+      // Session idle is the verify-done signal: the verify turn ends, the row rests (h).
+      yield* ctx.session.hook("experimental.idle", (event) =>
+        Effect.sync(() => poller.sessionIdle(event.sessionID)))
+
       yield* Effect.addFinalizer(() => Effect.sync(() => poller.stop()))
     }),
 })

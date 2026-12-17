@@ -1,9 +1,29 @@
 import type { FetchResult, Proposal } from "./runner.ts"
+import type { Phase } from "./skills.ts"
 
-export type ProposalState = "explore" | "propose" | "apply" | "applying" | "ready-to-archive" | "archiving"
+// exploring appears only as a bound mark's row state; the durable ladder never yields it.
+export type ProposalState =
+  | "drafting"
+  | "ready-to-apply"
+  | "proposing"
+  | "applying"
+  | "ready-for-verification"
+  | "verifying"
+  | "ready-to-archive"
+  | "archiving"
+  | "exploring"
 
-/** Names currently being archived; derived states override the ladder. */
-export type ArchiveMarks = ReadonlySet<string>
+/** Detached session activity with no proposal row: exploring starts unbound, and an
+ * unbound proposing mark shows here only until its first name-bearing command. */
+export type ActivityPhase = "exploring" | "proposing"
+
+/** A live mark bound to a proposal: session marks carry their skill-activation time,
+ * archive command marks their touch time; `at` resolves same-proposal conflicts. */
+export type LiveMark = {
+  readonly name: string
+  readonly phase: Phase | "archiving"
+  readonly at: number
+}
 
 export type ProposalView = {
   name: string
@@ -15,7 +35,7 @@ export type ProposalView = {
 }
 
 export type Snapshot =
-  | { kind: "ok"; proposals: ProposalView[] }
+  | { kind: "ok"; proposals: ProposalView[]; activity?: ActivityPhase }
   | { kind: "no-root" }
   | { kind: "cli-unavailable" }
 
@@ -26,44 +46,76 @@ export function isSnapshot(value: unknown): value is Snapshot {
   if (typeof value !== "object" || value === null) return false
   const kind = (value as { kind?: unknown }).kind
   if (kind === "no-root" || kind === "cli-unavailable") return true
-  return kind === "ok" && Array.isArray((value as { proposals?: unknown }).proposals)
+  if (kind !== "ok" || !Array.isArray((value as { proposals?: unknown }).proposals)) return false
+  const activity = (value as { activity?: unknown }).activity
+  return activity === undefined || activity === "exploring" || activity === "proposing"
 }
 
-// The ladder reads only proposal/specs/tasks; the design artifact is deliberately ignored (MVP).
-const CORE_ARTIFACTS: readonly string[] = ["proposal", "specs", "tasks"]
+// All four planning documents gate the authoring rungs; a change without them drafts.
+const CORE_ARTIFACTS: readonly string[] = ["proposal", "design", "specs", "tasks"]
 
 const coreArtifactsDone = (proposal: Proposal): boolean =>
   CORE_ARTIFACTS.every((id) => proposal.artifacts.some((artifact) => artifact.id === id && artifact.status === "done"))
 
-// A live session apply mark (openspec-apply-change skill) upgrades only the in-progress rung.
-const stateOf = (proposal: Proposal, applying: boolean): ProposalState => {
+// The durable ladder reads files alone; it survives restarts because marks are memory-only.
+const durableState = (proposal: Proposal): ProposalState => {
   switch (proposal.taskStatus) {
     case "complete":
       return "ready-to-archive"
     case "in-progress":
-      return applying ? "applying" : "apply"
+      return "ready-to-apply"
     case "no-tasks":
-      return coreArtifactsDone(proposal) ? "propose" : "explore"
+      return coreArtifactsDone(proposal) ? "ready-to-apply" : "drafting"
   }
 }
 
-/** Map a fetch to the render-ready snapshot: ladder state, most-current on the first (newest), counts verbatim. */
+// The newest live bound mark drives the row instead; a finished apply completes into
+// a verification hint rather than flipping straight to ready-to-archive.
+const markedState = (proposal: Proposal, phase: LiveMark["phase"]): ProposalState => {
+  switch (phase) {
+    case "archiving":
+      return "archiving"
+    case "exploring":
+      return "exploring"
+    case "proposing":
+      return "proposing"
+    case "applying":
+      return proposal.taskStatus === "complete" ? "ready-for-verification" : "applying"
+    case "verifying":
+      return "verifying"
+  }
+}
+
+/** Map a fetch to the render-ready snapshot: the newest live bound mark drives each row
+ * (same-proposal conflicts resolve by `at`), ▸ follows that mark with the CLI's
+ * newest-first order as fallback, counts verbatim, and at most one detached activity. */
 export function deriveState(
   fetch: FetchResult,
-  archiveMarks: ArchiveMarks = new Set(),
-  applyMarks: ReadonlySet<string> = new Set(),
+  marks: readonly LiveMark[] = [],
+  activity?: ActivityPhase,
 ): Snapshot {
   if (fetch.kind !== "ok") return fetch
+  const newest = new Map<string, LiveMark>()
+  let head: LiveMark | undefined
+  for (const mark of marks) {
+    const seen = newest.get(mark.name)
+    if (seen === undefined || mark.at > seen.at) newest.set(mark.name, mark)
+    if (head === undefined || mark.at > head.at) head = mark
+  }
   return {
     kind: "ok",
-    proposals: fetch.proposals.map((proposal, index) => ({
-      name: proposal.name,
-      lastModified: proposal.lastModified,
-      state: archiveMarks.has(proposal.name) ? "archiving" : stateOf(proposal, applyMarks.has(proposal.name)),
-      completedTasks: proposal.completedTasks,
-      totalTasks: proposal.totalTasks,
-      // The runner keeps CLI order, which is most-recent-first.
-      mostCurrent: index === 0,
-    })),
+    proposals: fetch.proposals.map((proposal, index) => {
+      const mark = newest.get(proposal.name)
+      return {
+        name: proposal.name,
+        lastModified: proposal.lastModified,
+        state: mark === undefined ? durableState(proposal) : markedState(proposal, mark.phase),
+        completedTasks: proposal.completedTasks,
+        totalTasks: proposal.totalTasks,
+        // ▸ follows the newest live bound mark; with none, the runner's CLI order is newest-first.
+        mostCurrent: head === undefined ? index === 0 : proposal.name === head.name,
+      }
+    }),
+    ...(activity !== undefined ? { activity } : {}),
   }
 }

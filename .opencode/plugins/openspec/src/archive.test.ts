@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import {
-  createShellEventHandler,
   createToolEventHandler,
   matchArchiveEnd,
   matchArchiveStart,
@@ -161,118 +160,6 @@ describe("matchArchiveEnd", () => {
 
   test("unrelated commands do not match", () => {
     expect(matchArchiveEnd("git status")).toBeUndefined()
-  })
-})
-
-describe("createShellEventHandler", () => {
-  const directory = "/home/jacek/project"
-
-  const harness = () => {
-    const marked: Array<{ start: ArchiveStart; shellId: string }> = []
-    const ended: Array<{ end: ArchiveEnd; shellId: string }> = []
-    return {
-      marked,
-      ended,
-      handler: createShellEventHandler({
-        directory,
-        markArchive: (start, shellId) => marked.push({ start, shellId }),
-        endArchive: (end, shellId) => ended.push({ end, shellId }),
-      }),
-    }
-  }
-
-  test("a started instructions archive in the project directory marks the parsed change", () => {
-    const { handler, marked, ended } = harness()
-    handler({
-      type: "session.shell.started",
-      location: { directory },
-      data: { shell: { id: "shell-1", command: 'openspec instructions archive --change "foo" --json', cwd: directory } },
-    })
-    expect(marked).toEqual([{ start: { kind: "named", name: "foo" }, shellId: "shell-1" }])
-    expect(ended).toEqual([])
-  })
-
-  test("an event from another project directory is ignored", () => {
-    const { handler, marked, ended } = harness()
-    handler({
-      type: "session.shell.started",
-      location: { directory: "/somewhere/else" },
-      data: { shell: { id: "shell-1", command: "openspec archive foo", cwd: "/somewhere/else" } },
-    })
-    expect(marked).toEqual([])
-    expect(ended).toEqual([])
-  })
-
-  test("a missing location falls back to the shell cwd", () => {
-    const { handler, marked } = harness()
-    handler({
-      type: "session.shell.started",
-      data: { shell: { id: "shell-1", command: "openspec archive foo", cwd: directory } },
-    })
-    expect(marked).toEqual([{ start: { kind: "named", name: "foo" }, shellId: "shell-1" }])
-  })
-
-  test("a cwd outside the project is ignored without location", () => {
-    const { handler, marked, ended } = harness()
-    handler({
-      type: "session.shell.ended",
-      data: { shell: { id: "shell-1", command: "openspec archive foo", cwd: "/somewhere/else" } },
-    })
-    expect(marked).toEqual([])
-    expect(ended).toEqual([])
-  })
-
-  test("an ended classic archive routes to endArchive", () => {
-    const { handler, ended } = harness()
-    handler({
-      type: "session.shell.ended",
-      location: { directory },
-      data: { shell: { id: "shell-2", command: "openspec archive foo", cwd: directory } },
-    })
-    expect(ended).toEqual([{ end: { kind: "classic" }, shellId: "shell-2" }])
-  })
-
-  test("an ended compound mv routes cleanup and refresh through endArchive", () => {
-    const { handler, ended } = harness()
-    handler({
-      type: "session.shell.ended",
-      location: { directory },
-      data: {
-        shell: {
-          id: "shell-6",
-          command: "test ! -e openspec/changes/archive/foo && mv openspec/changes/foo openspec/changes/archive/foo",
-          cwd: directory,
-        },
-      },
-    })
-    expect(ended).toEqual([{ end: { kind: "move" }, shellId: "shell-6" }])
-  })
-
-  test("an ended instructions archive stays sticky: no clear, no refresh", () => {
-    const { handler, marked, ended } = harness()
-    handler({
-      type: "session.shell.ended",
-      location: { directory },
-      data: { shell: { id: "shell-3", command: "openspec instructions archive --change foo --json", cwd: directory } },
-    })
-    expect(marked).toEqual([])
-    expect(ended).toEqual([])
-  })
-
-  test("non-archive commands are ignored", () => {
-    const { handler, marked, ended } = harness()
-    handler({
-      type: "session.shell.started",
-      location: { directory },
-      data: { shell: { id: "shell-4", command: "git status", cwd: directory } },
-    })
-    handler({
-      type: "session.shell.ended",
-      location: { directory },
-      data: { shell: { id: "shell-5", command: "bun test", cwd: directory } },
-    })
-    expect(marked).toEqual([])
-    expect(ended).toEqual([])
   })
 })
 
