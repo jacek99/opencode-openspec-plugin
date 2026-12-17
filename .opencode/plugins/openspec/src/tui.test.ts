@@ -159,7 +159,7 @@ describe("stateLabel", () => {
       stateLabel("apply"),
       stateLabel("applying"),
       stateLabel("ready-to-archive"),
-    ]).toEqual(["Explore", "Propose", "Apply", "Applying...", "Ready to archive"])
+    ]).toEqual(["Explore", "Propose", "Ready to apply", "Applying...", "Ready to archive"])
   })
 })
 

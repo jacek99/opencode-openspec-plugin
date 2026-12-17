@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { APPLY_TTL_MS, ARCHIVE_MARK_TTL_MS, POLL_INTERVAL_MS, startPoller } from "./poller.ts"
 import { createShellEventHandler, createToolEventHandler } from "./archive.ts"
+import { APPLY_SKILL_NAME, createApplyBinder, createSessionEventRouter, createSkillEventHandler } from "./apply.ts"
 import type { Schedule } from "./poller.ts"
 import { deriveState } from "./state.ts"
 import type { Snapshot } from "./state.ts"
@@ -426,71 +427,99 @@ test("an mv end clears every mark and refreshes", async () => {
   })
 })
 
-describe("startPoller apply heartbeats", () => {
-  test("a completedTasks tick between ok fetches upgrades the change to applying", async () => {
-    const { clock, emitted, poller } = startTest([countsFetch([["a", 1]]), countsFetch([["a", 2]])])
+describe("startPoller apply marks", () => {
+  test("a live mark on a zero-completed change shows applying", async () => {
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 0]])),
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
     await poller.ready
-    clock.fire()
-    await flush()
+    poller.markApply("ses-1")
+    poller.bindApply("ses-1", "a")
     expect(emitted).toEqual([
-      deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 2]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 0]])),
+      deriveState(countsFetch([["a", 0]]), new Set(), new Set(["a"])),
     ])
     poller.stop()
   })
 
-  test("an untick is activity too", async () => {
-    const { clock, emitted, poller } = startTest([countsFetch([["a", 2]]), countsFetch([["a", 1]])])
+  test("an interrupted apply with no live mark rests at apply", async () => {
+    const { emitted, poller } = startTest([countsFetch([["a", 2]])])
     await poller.ready
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 2]]))])
+    poller.stop()
+  })
+
+  test("binding without a live activation is a no-op", async () => {
+    const { emitted, poller } = startTest([countsFetch([["a", 1]])])
+    await poller.ready
+    poller.bindApply("ses-1", "a")
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
+    poller.stop()
+  })
+
+  test("a quiet mark expires after ten minutes, not before", async () => {
+    expect(APPLY_TTL_MS).toBe(600_000)
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 1]])),
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    poller.markApply("ses-1")
+    poller.bindApply("ses-1", "a")
+    time = 599_000
     clock.fire()
-    await flush()
+    await flush() // still inside the window → applying, deduped
+    time = 601_000
+    clock.fire()
+    await flush() // past the window → back to apply
     expect(emitted).toEqual([
-      deriveState(countsFetch([["a", 2]])),
+      deriveState(countsFetch([["a", 1]])),
+      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 1]])),
+    ])
+    poller.stop()
+  })
+
+  test("a later execution re-arms an expired mark", async () => {
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 1]])),
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    poller.markApply("ses-1")
+    poller.bindApply("ses-1", "a")
+    time = 601_000
+    clock.fire()
+    await flush() // quiet past the window → back to apply
+    poller.executionStarted("ses-1") // the sticky activation re-arms on any later execution
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]])),
+      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 1]])),
       deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
     ])
     poller.stop()
   })
 
-  test("the first fetch has no baseline and records no heartbeat", async () => {
-    const { emitted, poller } = startTest([countsFetch([["a", 1]])])
-    await poller.ready
-    expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
-    poller.stop()
-  })
-
-  test("a failed fetch resets the baseline: no heartbeat across the gap", async () => {
-    const { clock, emitted, poller } = startTest([
-      countsFetch([["a", 1]]),
-      { kind: "cli-unavailable" },
-      countsFetch([["a", 2]]),
-    ])
-    await poller.ready
-    clock.fire()
-    await flush()
-    clock.fire()
-    await flush()
-    expect(emitted).toEqual([
-      deriveState(countsFetch([["a", 1]])),
-      { kind: "cli-unavailable" },
-      deriveState(countsFetch([["a", 2]])),
-    ])
-    poller.stop()
-  })
-
-  test("unchanged counts are not activity", async () => {
-    const { clock, emitted, poller } = startTest([countsFetch([["a", 1]]), countsFetch([["a", 1]])])
-    await poller.ready
-    clock.fire()
-    await flush()
-    expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
-    poller.stop()
-  })
-
-  test("a heartbeat sweeps after ten idle minutes, not before", async () => {
-    expect(APPLY_TTL_MS).toBe(600_000)
+  test("a vanished change drops its mark; a recreated name starts unmarked", async () => {
     const clock = fakeClock()
-    let time = 0
-    const fetches: FetchResult[] = [countsFetch([["a", 1]]), countsFetch([["a", 2]]), countsFetch([["a", 2]])]
+    const fetches: FetchResult[] = [countsFetch([["a", 1]]), countsFetch([]), countsFetch([["a", 1]])]
     let calls = 0
     const emitted: Snapshot[] = []
     const poller = startPoller({
@@ -500,110 +529,72 @@ describe("startPoller apply heartbeats", () => {
         return Promise.resolve(result)
       },
       schedule: clock.schedule,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    poller.markApply("ses-1")
+    poller.bindApply("ses-1", "a")
+    clock.fire()
+    await flush() // the change vanished → the mark dies with it
+    clock.fire()
+    await flush() // recreated name → plain state, nothing inherited
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]])),
+      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([])),
+      deriveState(countsFetch([["a", 1]])),
+    ])
+    poller.stop()
+  })
+
+  test("an open execution holds the mark past the ten-minute window", async () => {
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 1]])),
+      schedule: clock.schedule,
       now: () => time,
       onSnapshot: (snapshot) => emitted.push(snapshot),
     })
     await poller.ready
+    poller.markApply("ses-1")
+    poller.bindApply("ses-1", "a")
+    poller.executionStarted("ses-1")
+    time = 601_000 // an integration suite can outlive the window while its execution stays open
     clock.fire()
-    await flush() // tick at time 0 → applying
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]])),
+      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+    ])
+    poller.stop()
+  })
+
+  test("a succeeded, failed, or interrupted execution starts the ten-minute grace", async () => {
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 1]])),
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    poller.markApply("ses-1")
+    poller.bindApply("ses-1", "a")
+    poller.executionStarted("ses-1")
     time = 599_000
-    clock.fire()
-    await flush() // unchanged, still inside the TTL → applying, deduped
+    // Succeeded, failed, and interrupted all route to executionEnded; the
+    // three-way distinction is exercised by the 4.1 wiring test.
+    poller.executionEnded("ses-1")
     time = 601_000
     clock.fire()
-    await flush() // past the TTL → swept back to apply
+    await flush() // the grace started at the end → still applying
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 2]]), new Set(), new Set(["a"])),
-      deriveState(countsFetch([["a", 2]])),
-    ])
-    poller.stop()
-  })
-
-  test("repeated ticks refresh the heartbeat so it outlives the first tick's window", async () => {
-    const clock = fakeClock()
-    let time = 0
-    // A second delta at 5 minutes must re-touch the mark, keeping it live past the first tick's 10-minute window.
-    const fetches: FetchResult[] = [
-      countsFetch([["a", 1]]),
-      countsFetch([["a", 2]]),
-      countsFetch([["a", 3]]),
-      countsFetch([["a", 3]]),
-    ]
-    let calls = 0
-    const emitted: Snapshot[] = []
-    const poller = startPoller({
-      fetch: () => {
-        const result = fetches[Math.min(calls, fetches.length - 1)]
-        calls++
-        return Promise.resolve(result)
-      },
-      schedule: clock.schedule,
-      now: () => time,
-      onSnapshot: (snapshot) => emitted.push(snapshot),
-    })
-    await poller.ready
-    clock.fire()
-    await flush() // tick at time 0 → applying
-    time = 300_000
-    clock.fire()
-    await flush() // tick again → re-touched at 5 minutes, still applying
-    time = 601_000 // past the FIRST tick's window; only the refresh keeps the mark alive
-    clock.fire()
-    await flush() // unchanged counts, still applying → deduped
-    expect(emitted).toEqual([
-      deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 2]]), new Set(), new Set(["a"])),
-      deriveState(countsFetch([["a", 3]]), new Set(), new Set(["a"])),
-    ])
-    poller.stop()
-  })
-
-  test("a vanished change drops its heartbeat; a recreated name starts without one", async () => {
-    const { clock, emitted, poller } = startTest([
-      countsFetch([["a", 1]]),
-      countsFetch([["a", 2]]),
-      countsFetch([]),
-      countsFetch([["a", 2]]),
-    ])
-    await poller.ready
-    clock.fire()
-    await flush()
-    clock.fire()
-    await flush()
-    clock.fire()
-    await flush()
-    expect(emitted).toEqual([
-      deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 2]]), new Set(), new Set(["a"])),
-      deriveState(countsFetch([])),
-      deriveState(countsFetch([["a", 2]])),
-    ])
-    poller.stop()
-  })
-
-  test("an archive mark outranks a live heartbeat", async () => {
-    const clock = fakeClock()
-    const fetches: FetchResult[] = [countsFetch([["a", 1]]), countsFetch([["a", 2]])]
-    let calls = 0
-    const emitted: Snapshot[] = []
-    const poller = startPoller({
-      fetch: () => {
-        const result = fetches[Math.min(calls, fetches.length - 1)]
-        calls++
-        return Promise.resolve(result)
-      },
-      schedule: clock.schedule,
-      onSnapshot: (snapshot) => emitted.push(snapshot),
-    })
-    await poller.ready
-    poller.markArchive({ kind: "named", name: "a" }, "shell-1")
-    clock.fire()
-    await flush()
-    expect(emitted).toEqual([
-      deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 1]]), new Set(["a"])),
-      deriveState(countsFetch([["a", 2]]), new Set(["a"]), new Set(["a"])),
+      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
     ])
     poller.stop()
   })
@@ -775,6 +766,89 @@ describe("end to end archive flow", () => {
       deriveState(completeFetch("add-change")),
       deriveState(completeFetch("add-change"), new Set(["add-change"])),
       { kind: "ok", proposals: [] },
+    ])
+    poller.stop()
+  })
+})
+
+describe("end to end apply flow", () => {
+  test("an activation binds to the first --change command, rides an open execution, and rests after the quiet window", async () => {
+    const directory = "project"
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 0]])),
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    const sessionDirectory = async () => directory
+    const router = createSessionEventRouter({
+      onSkillEvent: createSkillEventHandler({
+        directory,
+        sessionDirectory,
+        markApply: poller.markApply,
+        onError: () => {},
+      }),
+      onExecutionStarted: poller.executionStarted,
+      onExecutionEnded: poller.executionEnded,
+    })
+    const onToolEvent = createToolEventHandler({
+      directory,
+      sessionDirectory,
+      markArchive: poller.markArchive,
+      endArchive: poller.endArchive,
+      onShellCommand: createApplyBinder({ bindApply: poller.bindApply }),
+      onError: () => {},
+    })
+
+    await poller.ready
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 0]]))])
+
+    // Activation marks the session but binds nothing yet; nothing visibly changes.
+    router({
+      type: "session.skill.activated",
+      location: { directory },
+      data: { sessionID: "ses-1", id: APPLY_SKILL_NAME, name: APPLY_SKILL_NAME, text: "" },
+    })
+    await flush()
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 0]]))])
+
+    // The skill's own status command binds the session to change "a" -> Applying....
+    await onToolEvent(
+      {
+        tool: "shell",
+        id: "call-1",
+        sessionID: "ses-1",
+        input: { command: 'openspec status --change "a" --json', workdir: directory },
+      },
+      "start",
+    )
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 0]])),
+      deriveState(countsFetch([["a", 0]]), new Set(), new Set(["a"])),
+    ])
+
+    // An open execution outruns the ten-minute window without a single extra emit.
+    router({ type: "session.execution.started", data: { sessionID: "ses-1" } })
+    time = 601_000
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 0]])),
+      deriveState(countsFetch([["a", 0]]), new Set(), new Set(["a"])),
+    ])
+
+    // The execution's end starts the grace at that moment, not at the activation's.
+    router({ type: "session.execution.succeeded", data: { sessionID: "ses-1" } })
+    time = 1_201_001
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 0]])),
+      deriveState(countsFetch([["a", 0]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 0]])),
     ])
     poller.stop()
   })

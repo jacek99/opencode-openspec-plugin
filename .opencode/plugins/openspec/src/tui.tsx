@@ -70,7 +70,7 @@ export function stateLabel(state: ProposalState): string {
   const labels: Record<ProposalState, string> = {
     explore: "Explore",
     propose: "Propose",
-    apply: "Apply",
+    apply: "Ready to apply",
     applying: "Applying...",
     "ready-to-archive": "Ready to archive",
     archiving: "Archiving...",
