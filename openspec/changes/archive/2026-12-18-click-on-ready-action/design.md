@@ -36,8 +36,8 @@ See proposal.md for motivation (issue #35). The surfaces this builds on, all exi
 **D3 — Affordance: reuse the success token.**
 Ready labels set `fg` to the same `barColor(theme)` token the bar uses; `barColor` gets renamed to `successBase` since it now has two callers. Non-ready labels keep `muted`. No underline (unverified OpenTUI style prop; recolor is proven in this file).
 
-**D4 — Mouse event: `onMouseDown` on the label span.**
-Matches the title-line toggle's existing event; no new interaction pattern introduced.
+**D4 — Mouse event: `onMouseDown` on the status-line text element.**
+OpenTUI dispatches mouse events to text elements only — `SpanProps` carries no handler property — so the handler sits on the label's `<text>` line (label and bar share the click target); the name line above stays inert. Matches the title-line toggle's existing event; no new interaction pattern introduced.
 
 **D5 — Stale-snapshot clicks are accepted as-is.**
 A label rendered ready may be stale by click time; the prompt still names the change, and the skill plus mark machinery reconcile from there. No snapshot freshness check.
