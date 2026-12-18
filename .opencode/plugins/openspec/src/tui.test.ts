@@ -19,24 +19,32 @@ const okSnapshot = (name: string): Snapshot => ({
 })
 
 describe("createSnapshotStore", () => {
+  const ownLocation = { directory: "/tmp/opencode/project" as LocationRef["directory"] }
+  const foreignLocation = { directory: "/tmp/opencode/other" as LocationRef["directory"] }
+
   function fakeRpc() {
-    const handlers: Array<(event: { data: Record<string, unknown> }) => void> = []
-    let pending: ((value: unknown) => void) | null = null
+    const handlers: Array<(event: { data: Record<string, unknown>; location?: LocationRef }) => void> = []
+    let pending: { resolve: (value: unknown) => void; reject: (reason?: unknown) => void } | null = null
     return {
       get: () =>
-        new Promise<unknown>((resolve) => {
-          pending = resolve
+        new Promise<unknown>((resolve, reject) => {
+          pending = { resolve, reject }
         }),
       resolveGet: (value: unknown) => {
-        const resolve = pending
+        const current = pending
         pending = null
-        resolve?.(value)
+        current?.resolve(value)
       },
-      emit: (snapshot: Snapshot) => {
-        for (const handler of handlers) handler({ data: { snapshot } })
+      rejectGet: (reason: unknown) => {
+        const current = pending
+        pending = null
+        current?.reject(reason)
+      },
+      emit: (snapshot: Snapshot, location?: LocationRef) => {
+        for (const handler of handlers) handler({ data: { snapshot }, location })
       },
       events: {
-        on: (_name: "updated", handler: (event: { data: Record<string, unknown> }) => void) => {
+        on: (_name: "updated", handler: (event: { data: Record<string, unknown>; location?: LocationRef }) => void) => {
           handlers.push(handler)
           return () => {
             handlers.splice(handlers.indexOf(handler), 1)
@@ -48,11 +56,37 @@ describe("createSnapshotStore", () => {
 
   test("an update landing while get() is pending wins over its result", async () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc)
-    rpc.emit(okSnapshot("newer"))
+    const store = createSnapshotStore(rpc, { location: ownLocation })
+    rpc.emit(okSnapshot("newer"), ownLocation)
     rpc.resolveGet(okSnapshot("older"))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(store.snapshot()).toEqual(okSnapshot("newer"))
+  })
+  test("an event from the store's own directory is applied", () => {
+    const rpc = fakeRpc()
+    const store = createSnapshotStore(rpc, { location: ownLocation })
+    rpc.emit(okSnapshot("own"), ownLocation)
+    expect(store.snapshot()).toEqual(okSnapshot("own"))
+  })
+  test("an event from another directory is ignored while get() is pending", async () => {
+    const rpc = fakeRpc()
+    const store = createSnapshotStore(rpc, { location: ownLocation })
+    rpc.emit(okSnapshot("foreign"), foreignLocation)
+    rpc.resolveGet(okSnapshot("own"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("own"))
+  })
+  test("an event without a location is ignored", () => {
+    const rpc = fakeRpc()
+    const store = createSnapshotStore(rpc, { location: ownLocation })
+    rpc.emit(okSnapshot("unknown"))
+    expect(store.snapshot()).toBeNull()
+  })
+  test("a store without a location ignores events that carry a location", () => {
+    const rpc = fakeRpc()
+    const store = createSnapshotStore(rpc)
+    rpc.emit(okSnapshot("located"), ownLocation)
+    expect(store.snapshot()).toBeNull()
   })
 
   test("without a competing update, the get() result initializes the signal", async () => {
@@ -92,20 +126,32 @@ describe("createSnapshotStore", () => {
 
   test("a malformed event payload is ignored; a later valid event still populates", () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc)
-    rpc.emit({ kind: "ok" } as Snapshot)
+    const store = createSnapshotStore(rpc, { location: ownLocation })
+    rpc.emit({ kind: "ok" } as Snapshot, ownLocation)
     expect(store.snapshot()).toBeNull()
-    rpc.emit(okSnapshot("good"))
+    rpc.emit(okSnapshot("good"), ownLocation)
     expect(store.snapshot()).toEqual(okSnapshot("good"))
   })
 
   test("a malformed event leaves the in-flight get alive to populate", async () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc)
-    rpc.emit({ kind: "ok" } as Snapshot)
+    const store = createSnapshotStore(rpc, { location: ownLocation })
+    rpc.emit({ kind: "ok" } as Snapshot, ownLocation)
     rpc.resolveGet(okSnapshot("from-get"))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(store.snapshot()).toEqual(okSnapshot("from-get"))
+  })
+
+  test("a foreign event during retry backoff leaves the retry alive", async () => {
+    const rpc = fakeRpc()
+    const store = createSnapshotStore(rpc, { location: ownLocation, retryMs: 1 })
+    rpc.rejectGet(new Error("rpc.unavailable"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    rpc.emit(okSnapshot("foreign"), foreignLocation)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    rpc.resolveGet(okSnapshot("late"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("late"))
   })
 
   test("a rejected get retries until it resolves, covering the host's lazy-load race", async () => {
@@ -144,9 +190,9 @@ describe("createSnapshotStore", () => {
 
   test("unsubscribe stops further updates", () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc)
+    const store = createSnapshotStore(rpc, { location: ownLocation })
     store.unsubscribe()
-    rpc.emit(okSnapshot("after"))
+    rpc.emit(okSnapshot("after"), ownLocation)
     expect(store.snapshot()).toBeNull()
   })
 })

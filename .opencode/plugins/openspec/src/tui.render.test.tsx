@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
+import type { LocationRef } from "@opencode/client"
 import { RGBA } from "@opentui/core"
 import { createSignal, Show, type JSX } from "solid-js"
 import TuiPlugin, { FooterContent, PanelContent } from "./tui.tsx"
@@ -521,5 +522,70 @@ describe("Plugin setup", () => {
     await cleanup?.()
     expect(removeSlotCalls).toBe(2)
     expect(unsubCalls).toBe(1)
+  })
+
+  test("foreign events leave both slots unchanged; own events re-render them", async () => {
+    type UpdatedHandler = (event: { data: Record<string, unknown>; location?: LocationRef }) => void
+    const ownLocation = { directory: "/tmp/opencode/project" as LocationRef["directory"] }
+    const foreignLocation = { directory: "/tmp/opencode/other" as LocationRef["directory"] }
+    const slotClaims: Array<{ append: string; render: (input?: { sessionID?: string }) => JSX.Element }> = []
+    let publish: UpdatedHandler | undefined
+    let toggle: (() => void) | undefined
+    const context = {
+      client: {
+        rpc: () => ({
+          get: () => Promise.resolve(ok([view({ name: "own", mostCurrent: true })])),
+          events: {
+            on: (_name: "updated", handler: UpdatedHandler) => {
+              publish = handler
+              return () => {}
+            },
+          },
+        }),
+      },
+      location: ownLocation,
+      ui: {
+        slot: (claim: { append: string; render: (input?: { sessionID?: string }) => JSX.Element }) => {
+          slotClaims.push(claim)
+          return () => {}
+        },
+      },
+      keymap: {
+        layer: (factory: () => { commands: Array<{ run: () => void }> }) => {
+          toggle = () => factory().commands[0]!.run()
+        },
+      },
+      theme,
+    } as unknown as Context
+
+    const cleanup = await TuiPlugin.setup(context)
+    disposers.push(async () => {
+      await cleanup?.()
+    })
+    const t = await testRender(() => (
+      <box>
+        {slotClaims[0]!.render({ sessionID: "ses-location" })}
+        {slotClaims[1]!.render()}
+      </box>
+    ), { width: 64, height: 8 })
+    disposers.push(() => t.dispose())
+    await t.waitForFrame((frame) => frame.includes("▼ OpenSpec") && frame.includes("▸ own"))
+
+    // Collapse the panel so its collapsed line and the footer are both visible.
+    toggle!()
+    await t.waitForFrame((frame) => frame.includes("Ready to apply own") && frame.includes("own 2/7"))
+    const beforeForeign = t.captureCharFrame()
+    publish!({
+      data: { snapshot: ok([view({ name: "foreign", completedTasks: 5, mostCurrent: true })]) },
+      location: foreignLocation,
+    })
+    await t.renderOnce()
+    expect(t.captureCharFrame()).toBe(beforeForeign)
+
+    publish!({
+      data: { snapshot: ok([view({ name: "own-next", completedTasks: 3, mostCurrent: true })]) },
+      location: ownLocation,
+    })
+    await t.waitForFrame((frame) => frame.includes("Ready to apply own-next") && frame.includes("own-next 3/7"))
   })
 })

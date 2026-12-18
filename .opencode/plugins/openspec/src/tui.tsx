@@ -19,7 +19,12 @@ export const FOOTER_MAX_WIDTH = 40
  * mocked-RPC tests can drive it without an OpenCode host. */
 type SnapshotRpc = {
   get: (input: unknown, options?: { location?: LocationRef }) => Promise<unknown>
-  events: { on: (name: "updated", handler: (event: { data: Record<string, unknown> }) => void) => () => void }
+  events: {
+    on: (
+      name: "updated",
+      handler: (event: { data: Record<string, unknown>; location?: LocationRef }) => void,
+    ) => () => void
+  }
 }
 
 /** SolidJS signal fed by the server part: subscribe to `updated` FIRST, then a `get()` that
@@ -34,6 +39,7 @@ export function createSnapshotStore(
   let stopped = false
   let retry: ReturnType<typeof setTimeout> | undefined
   const unsubscribe = rpc.events.on("updated", (event) => {
+    if (!event.location || !location || event.location.directory !== location.directory) return
     const value: unknown = event.data?.snapshot
     // Only a consumed event may kill the get path: a malformed one must leave the
     // in-flight get (and its retry) alive, or the panel could stay empty forever.
