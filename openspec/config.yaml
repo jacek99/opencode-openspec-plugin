@@ -22,8 +22,9 @@ context: |
     with `openspec status --all --json` on name/changeName; no markdown parsing.
     State ladder and error envelopes are settled in docs/MVP.md.
   - Refresh: poll every 10 s (OpenCode has no file-content events).
-  - Tests: bun test over fixture CLI JSON. Local install (.opencode/plugins/);
-    npm publish deferred.
+  - Tests: bun test over fixture CLI JSON. Distribution: published to npm as
+    opencode-openspec (opencode plugin add opencode-openspec) or installed as a
+    local copy under .opencode/plugins/.
   Sources: docs/PRD.md, docs/MVP.md, research/opencode-plugin-api.md (branch
   chore/init); research/openspec-cli-2.0.0-contracts.md (branch
   research/verify-openspec-cli).

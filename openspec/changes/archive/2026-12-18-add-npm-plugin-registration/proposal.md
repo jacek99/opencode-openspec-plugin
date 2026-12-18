@@ -1,0 +1,25 @@
+# Proposal
+## Why
+Issue #41: installing the plugin today means cloning or copying `.opencode/plugins/openspec` into every project (APM automates the same copy). OpenCode has a native one-liner — `opencode plugin add <pkg>` installs a package plugin into the global config — but this plugin cannot be a target: the package is `private: true`, named `opencode-openspec-plugin`, and not installable self-sufficiently (`effect` sits in peerDependencies with no evidence the host resolves it for installed packages). docs/MVP.md deferred npm publish; the user now wants the simple registration, reversing that decision.
+
+## What Changes
+- Publish the existing plugin package at `.opencode/plugins/openspec/` to npm as **`opencode-openspec`** (name verified free on npm, 2026-12-18): remove `"private": true`, rename the package, add a `files` trim (`src/`, README) so the tarball ships only runtime artifacts.
+- Make the install self-sufficient: move `effect` from peerDependencies to dependencies (`^4.1.0`). Host-provided peers (`@opencode/plugin`, `solid-js`, `@opentui/core`, `@opentui/solid`) stay peers — both published precedents (`@slkiser/opencode-quota`, `opencode-usage-monitor`) list exactly these four.
+- Ship raw TypeScript (no build step): the exports map already points at `src/`, and the docs sanction published packages shipping raw TS; the host loads TS natively.
+- Add a CI workflow that publishes the subdirectory package when a GitHub Release is published, gated on the repo's existing test suite and typecheck. The release tag (for example `v0.2.0`) sets the npm version, so `package.json`'s `version` field is never edited by hand.
+- Document the new channel: the plugin README makes `opencode plugin add opencode-openspec` the primary install (local `.opencode/plugins/` discovery stays as the development path) and the root README gets the same line; the "npm publish deferred" wording in docs/MVP.md (scope line and non-goals list) and in the `openspec/config.yaml` project context is updated — publish is now in scope.
+- No breaking changes: local auto-discovery, APM distribution, and the plugin id (`opencode-openspec`) are unchanged; `package.json`'s `version` field stays `0.1.0` in the repo because the release tag supplies the published version; globally installed copies just widen where the plugin runs (a project without an OpenSpec root already renders nothing, which is tested). A checkout that keeps both the local copy and a global install registers the id once — the host fails the second with `plugin ID opencode-openspec is already registered` — and the plugin README says so.
+
+## Capabilities
+### New Capabilities
+- `plugin-distribution`: the plugin is registrable as a published npm package — one `opencode plugin add opencode-openspec` call installs a self-sufficient, working package, and releases are reproducible from the repo by publishing a GitHub Release.
+
+### Modified Capabilities
+None. `ci-test-suite` requirements are untouched — publishing is additive CI behavior owned by `plugin-distribution`; no existing capability's spec-level behavior changes.
+
+## Impact
+- Package manifest: `.opencode/plugins/openspec/package.json` — name `opencode-openspec`, drop `private`, `effect` → dependencies (`^4.1.0`), add `files`.
+- CI: new publish workflow under `.github/workflows/` (GitHub Release published → run test gate → stamp the release tag as the version → `npm publish` from the plugin directory); `ci.yml` unchanged.
+- Docs: `.opencode/plugins/openspec/README.md` install section; root `README.md` install line; `docs/MVP.md` scope line and non-goals list; `openspec/config.yaml` project context.
+- Tests: a manifest contract test (publishable shape: non-private, `effect` in dependencies, host peers in peerDependencies, `.`/`./tui` exports present) so the packaging cannot silently regress; a workflow contract test (`.github/workflows/publish.yml`: Release-only trigger, gate → stamp → publish order, version stamp, dist-tag) covers a workflow that cannot run headless; the rest of the existing suite is the publish gate. A real install from the branch (Git spec with `::path:`) is not a task of this change: the user deferred it to a workflow follow-up before the first release.
+- Design decisions were settled through the grilling skill during explore; user answers: distribution target is `opencode plugin add opencode-openspec` (not the unmerged `openspec plugin add` PR #1239); package name `opencode-openspec` (user-specified, verified free); raw TS ship format and effect-as-dependency accepted as recommended; a publish workflow is in scope. Review fixes were then accepted by the user: `effect` range `^4.1.0`, npm authentication setup in the workflow, the install-from-branch check, and the duplicate-id behavior above. During apply the user replaced the tag-push trigger: publishing follows a published GitHub Release, and the release tag is the npm version source (CI stamps it into `package.json`; the field is not maintained by hand). The user also deferred the install-from-branch rehearsal to a workflow follow-up.

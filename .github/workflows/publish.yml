@@ -1,0 +1,36 @@
+name: Publish
+
+# Only a published GitHub Release publishes. The release tag (v0.2.0) is the
+# npm version; package.json's version field is not maintained by hand.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .opencode/plugins/openspec
+    steps:
+      - uses: actions/checkout@v6
+      # Writes the .npmrc entry that makes npm read NODE_AUTH_TOKEN.
+      - uses: actions/setup-node@v7
+        with:
+          registry-url: https://registry.npmjs.org
+      - uses: jdx/mise-action@v5
+      - run: mise exec -- bun install
+      - run: mise exec -- bun test
+      - run: mise exec -- bun tsc --noEmit
+      # Fails on a release tag that is not a version, before anything reaches npm.
+      - name: Stamp the release version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: npm version "${TAG#v}" --no-git-tag-version --allow-same-version
+      # A GitHub pre-release must not become the version a bare install gets.
+      - run: npm publish --tag "${{ github.event.release.prerelease && 'prerelease' || 'latest' }}"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
