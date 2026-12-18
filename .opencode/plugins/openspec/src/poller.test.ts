@@ -293,6 +293,10 @@ describe("startPoller archive marks", () => {
         return Promise.resolve(fetch)
       },
       schedule: clock.schedule,
+      // Both starts must share one clock reading; real Date.now() can straddle a
+      // millisecond between them and flip ▸ from "a" to "c" (newest mark wins; a true
+      // tie keeps the first).
+      now: () => 0,
       onSnapshot: (snapshot) => emitted.push(snapshot),
     })
     await poller.ready
