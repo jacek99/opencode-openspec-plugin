@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { APPLY_TTL_MS, ARCHIVE_MARK_TTL_MS, POLL_INTERVAL_MS, startPoller } from "./poller.ts"
-import { createShellEventHandler, createToolEventHandler } from "./archive.ts"
-import { APPLY_SKILL_NAME, createApplyBinder, createSessionEventRouter, createSkillEventHandler } from "./apply.ts"
-import type { Schedule } from "./poller.ts"
+import { ARCHIVE_MARK_TTL_MS, MARK_TTL_MS, POLL_INTERVAL_MS, startPoller } from "./poller.ts"
+import { createToolEventHandler } from "./archive.ts"
+import type { ToolEvent } from "./archive.ts"
+import { createPromptHandler, createSessionBinder } from "./skills.ts"
+import type { Now, Schedule } from "./poller.ts"
 import { deriveState } from "./state.ts"
-import type { Snapshot } from "./state.ts"
+import type { LiveMark, Snapshot } from "./state.ts"
 import type { FetchResult, Proposal } from "./runner.ts"
 
 const applyRow = (name: string): Proposal => ({
@@ -43,6 +44,12 @@ const countsFetch = (entries: Array<[string, number]>): FetchResult => ({
   proposals: entries.map(([name, completedTasks]) => applyRowAt(name, completedTasks)),
 })
 
+// Every mark kind competes by time; the derivation output never carries `at`, so expected
+// snapshots built with at=0 equal ones the poller derived at its own clock readings.
+const mark = (name: string, phase: LiveMark["phase"], at = 0): LiveMark => ({ name, phase, at })
+
+const archiving = (...names: string[]): LiveMark[] => names.map((name) => mark(name, "archiving"))
+
 type Timer = { callback: () => void; cancelled: boolean }
 
 const fakeClock = () => {
@@ -72,7 +79,7 @@ const fakeClock = () => {
 // Faked-clock rows drive cycles via the injected schedule; flush drains the fetch→derive→notify chain.
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-const startTest = (results: FetchResult[]) => {
+const startTest = (results: FetchResult[], options: { now?: Now } = {}) => {
   const clock = fakeClock()
   let calls = 0
   const emitted: Snapshot[] = []
@@ -83,6 +90,7 @@ const startTest = (results: FetchResult[]) => {
     },
     schedule: clock.schedule,
     intervalMs: POLL_INTERVAL_MS,
+    now: options.now ?? (() => 0),
     onSnapshot: (snapshot) => emitted.push(snapshot),
   })
   return { clock, calls: () => calls, emitted, poller }
@@ -132,7 +140,11 @@ describe("startPoller", () => {
   })
 
   test("a repeated identical error emits once", async () => {
-    const { clock, calls, emitted, poller } = startTest([okFetch("a"), { kind: "cli-unavailable" }, { kind: "cli-unavailable" }])
+    const { clock, calls, emitted, poller } = startTest([
+      okFetch("a"),
+      { kind: "cli-unavailable" },
+      { kind: "cli-unavailable" },
+    ])
     await poller.ready
     clock.fire()
     await flush()
@@ -216,7 +228,7 @@ describe("startPoller archive marks", () => {
     const { emitted, poller } = startTest([okFetch("a")])
     await poller.ready
     poller.markArchive({ kind: "named", name: "a" }, "shell-1")
-    expect(emitted).toEqual([deriveState(okFetch("a")), deriveState(okFetch("a"), new Set(["a"]))])
+    expect(emitted).toEqual([deriveState(okFetch("a")), deriveState(okFetch("a"), archiving("a"))])
   })
 
   test("an unparseable start marks exactly the ready-to-archive rows", async () => {
@@ -233,7 +245,7 @@ describe("startPoller archive marks", () => {
     })
     await poller.ready
     poller.markArchive({ kind: "all" }, "shell-1")
-    expect(emitted).toEqual([deriveState(fetch), deriveState(fetch, new Set(["a", "b"]))])
+    expect(emitted).toEqual([deriveState(fetch), deriveState(fetch, archiving("a", "b"))])
     poller.stop()
   })
 
@@ -247,7 +259,7 @@ describe("startPoller archive marks", () => {
     })
     poller.markArchive({ kind: "named", name: "a" }, "shell-1")
     await poller.ready
-    expect(emitted).toEqual([deriveState(okFetch("a"), new Set(["a"]))])
+    expect(emitted).toEqual([deriveState(okFetch("a"), archiving("a"))])
     poller.stop()
   })
 
@@ -275,57 +287,49 @@ describe("startPoller archive marks", () => {
     expect(calls).toBe(2)
     expect(emitted).toEqual([
       deriveState(fetch),
-      deriveState(fetch, new Set(["a", "b"])),
-      deriveState(fetch, new Set(["a", "b", "c"])),
-      deriveState(fetch, new Set(["c"])),
+      deriveState(fetch, archiving("a", "b")),
+      deriveState(fetch, archiving("a", "b", "c")),
+      deriveState(fetch, archiving("c")),
     ])
     poller.stop()
   })
 
   test("a classic end keeps a mark another scope still references", async () => {
- const clock = fakeClock()
- const emitted: Snapshot[] = []
- let calls = 0
- const fetch: FetchResult = { kind: "ok", proposals: [completeRow("a")] }
- const poller = startPoller({
- fetch: () => {
- calls++
- return Promise.resolve(fetch)
- },
- schedule: clock.schedule,
- onSnapshot: (snapshot) => emitted.push(snapshot),
- })
- await poller.ready
- poller.markArchive({ kind: "named", name: "a" }, "tool-1")
- poller.markArchive({ kind: "named", name: "a" }, "host-1")
- poller.endArchive({ kind: "classic" }, "tool-1")
- await flush()
- expect(calls).toBe(2)
- expect(poller.snapshot()).toEqual(deriveState(fetch, new Set(["a"])))
- poller.endArchive({ kind: "classic" }, "host-1")
- await flush()
- expect(calls).toBe(3)
- expect(poller.snapshot()).toEqual(deriveState(fetch))
- expect(emitted).toEqual([
- deriveState(fetch),
- deriveState(fetch, new Set(["a"])),
- deriveState(fetch),
- ])
- poller.stop()
- })
+    const clock = fakeClock()
+    const emitted: Snapshot[] = []
+    let calls = 0
+    const fetch: FetchResult = { kind: "ok", proposals: [completeRow("a")] }
+    const poller = startPoller({
+      fetch: () => {
+        calls++
+        return Promise.resolve(fetch)
+      },
+      schedule: clock.schedule,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    poller.markArchive({ kind: "named", name: "a" }, "tool-1")
+    poller.markArchive({ kind: "named", name: "a" }, "host-1")
+    poller.endArchive({ kind: "classic" }, "tool-1")
+    await flush()
+    expect(calls).toBe(2)
+    expect(poller.snapshot()).toEqual(deriveState(fetch, archiving("a")))
+    poller.endArchive({ kind: "classic" }, "host-1")
+    await flush()
+    expect(calls).toBe(3)
+    expect(poller.snapshot()).toEqual(deriveState(fetch))
+    expect(emitted).toEqual([deriveState(fetch), deriveState(fetch, archiving("a")), deriveState(fetch)])
+    poller.stop()
+  })
 
-test("an mv end clears every mark and refreshes", async () => {
+  test("an mv end clears every mark and refreshes", async () => {
     const { calls, emitted, poller } = startTest([okFetch("a")])
     await poller.ready
     poller.markArchive({ kind: "named", name: "a" }, "shell-1")
     poller.endArchive({ kind: "move" }, "shell-1")
     await flush()
     expect(calls()).toBe(2)
-    expect(emitted).toEqual([
-      deriveState(okFetch("a")),
-      deriveState(okFetch("a"), new Set(["a"])),
-      deriveState(okFetch("a")),
-    ])
+    expect(emitted).toEqual([deriveState(okFetch("a")), deriveState(okFetch("a"), archiving("a")), deriveState(okFetch("a"))])
   })
 
   test("a vanished change drops its mark; a recreated name does not inherit it", async () => {
@@ -338,7 +342,7 @@ test("an mv end clears every mark and refreshes", async () => {
     await flush()
     expect(emitted).toEqual([
       deriveState(completeFetch("a")),
-      deriveState(completeFetch("a"), new Set(["a"])),
+      deriveState(completeFetch("a"), archiving("a")),
       deriveState(completeFetch("b")),
       deriveState(completeFetch("a", "b")),
     ])
@@ -362,14 +366,14 @@ test("an mv end clears every mark and refreshes", async () => {
     await flush()
     expect(emitted).toEqual([
       deriveState(completeFetch("a")),
-      deriveState(completeFetch("a"), new Set(["a"])),
+      deriveState(completeFetch("a"), archiving("a")),
     ])
     time = 301_000
     clock.fire()
     await flush()
     expect(emitted).toEqual([
       deriveState(completeFetch("a")),
-      deriveState(completeFetch("a"), new Set(["a"])),
+      deriveState(completeFetch("a"), archiving("a")),
       deriveState(completeFetch("a")),
     ])
     poller.stop()
@@ -385,9 +389,9 @@ test("an mv end clears every mark and refreshes", async () => {
     await flush()
     expect(emitted).toEqual([
       deriveState(okFetch("a")),
-      deriveState(okFetch("a"), new Set(["a"])),
+      deriveState(okFetch("a"), archiving("a")),
       { kind: "no-root" },
-      deriveState(okFetch("a"), new Set(["a"])),
+      deriveState(okFetch("a"), archiving("a")),
     ])
   })
 
@@ -420,35 +424,80 @@ test("an mv end clears every mark and refreshes", async () => {
     expect(calls).toBe(3)
     expect(emitted).toEqual([
       deriveState(okFetch("a")),
-      deriveState(okFetch("a"), new Set(["a"])),
+      deriveState(okFetch("a"), archiving("a")),
       deriveState(okFetch("a")),
     ])
     poller.stop()
   })
 })
 
-describe("startPoller apply marks", () => {
-  test("a live mark on a zero-completed change shows applying", async () => {
-    const clock = fakeClock()
-    let time = 0
-    const emitted: Snapshot[] = []
-    const poller = startPoller({
-      fetch: () => Promise.resolve(countsFetch([["a", 0]])),
-      schedule: clock.schedule,
-      now: () => time,
-      onSnapshot: (snapshot) => emitted.push(snapshot),
-    })
+describe("startPoller session marks", () => {
+  test("a live applying mark on a zero-completed change shows applying", async () => {
+    const { emitted, poller } = startTest([countsFetch([["a", 0]])])
     await poller.ready
-    poller.markApply("ses-1")
-    poller.bindApply("ses-1", "a")
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 0]])),
-      deriveState(countsFetch([["a", 0]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 0]]), [mark("a", "applying")]),
     ])
     poller.stop()
   })
 
-  test("an interrupted apply with no live mark rests at apply", async () => {
+  test("an unbound exploring activation surfaces as detached activity", async () => {
+    const { emitted, poller } = startTest([countsFetch([["a", 0]])])
+    await poller.ready
+    poller.markSkill("ses-1", "exploring")
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 0]])),
+      deriveState(countsFetch([["a", 0]]), [], "exploring"),
+    ])
+    poller.stop()
+  })
+
+  test("an unbound proposing activity moves onto the row at its first bind", async () => {
+    const { emitted, poller } = startTest([countsFetch([["a", 0]])])
+    await poller.ready
+    poller.markSkill("ses-1", "proposing")
+    poller.bindSession("ses-1", "a")
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 0]])),
+      deriveState(countsFetch([["a", 0]]), [], "proposing"),
+      deriveState(countsFetch([["a", 0]]), [mark("a", "proposing")]),
+    ])
+    poller.stop()
+  })
+
+  test("a verify activation inherits the earlier binding", async () => {
+    const { emitted, poller } = startTest([countsFetch([["a", 0]])])
+    await poller.ready
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
+    poller.markSkill("ses-1", "verifying")
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 0]])),
+      deriveState(countsFetch([["a", 0]]), [mark("a", "applying")]),
+      deriveState(countsFetch([["a", 0]]), [mark("a", "verifying")]),
+    ])
+    poller.stop()
+  })
+
+  test("an exploring or proposing activation drops the earlier binding", async () => {
+    const { emitted, poller } = startTest([countsFetch([["a", 0]])])
+    await poller.ready
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
+    poller.markSkill("ses-1", "proposing")
+    // Unbound proposing surfaces as detached activity, not as an overlaid row.
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 0]])),
+      deriveState(countsFetch([["a", 0]]), [mark("a", "applying")]),
+      deriveState(countsFetch([["a", 0]]), [], "proposing"),
+    ])
+    poller.stop()
+  })
+
+  test("an interrupted session with no live mark rests at ready-to-apply", async () => {
     const { emitted, poller } = startTest([countsFetch([["a", 2]])])
     await poller.ready
     expect(emitted).toEqual([deriveState(countsFetch([["a", 2]]))])
@@ -458,13 +507,54 @@ describe("startPoller apply marks", () => {
   test("binding without a live activation is a no-op", async () => {
     const { emitted, poller } = startTest([countsFetch([["a", 1]])])
     await poller.ready
-    poller.bindApply("ses-1", "a")
+    poller.bindSession("ses-1", "a")
     expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
     poller.stop()
   })
 
+  test("a differing name-bearing command rebinds", async () => {
+    const { emitted, poller } = startTest([countsFetch([["a", 0]])])
+    await poller.ready
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
+    poller.bindSession("ses-1", "b")
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 0]])),
+      deriveState(countsFetch([["a", 0]]), [mark("a", "applying")]),
+      deriveState(countsFetch([["a", 0]]), [mark("b", "applying")]),
+    ])
+    poller.stop()
+  })
+
+  test("session idle rests a verifying mark", async () => {
+    const { emitted, poller } = startTest([completeFetch("a")])
+    await poller.ready
+    poller.markSkill("ses-1", "verifying")
+    poller.bindSession("ses-1", "a")
+    poller.sessionIdle("ses-1") // the verify turn ended: the row rests at Ready to archive
+    expect(emitted).toEqual([
+      deriveState(completeFetch("a")),
+      deriveState(completeFetch("a"), [mark("a", "verifying")]),
+      deriveState(completeFetch("a")),
+    ])
+    poller.stop()
+  })
+
+  test("session idle leaves an applying mark alone", async () => {
+    const { emitted, poller } = startTest([completeFetch("a")])
+    await poller.ready
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
+    poller.sessionIdle("ses-1") // apply spans turns; only the TTL window rests it
+    expect(emitted).toEqual([
+      deriveState(completeFetch("a")),
+      deriveState(completeFetch("a"), [mark("a", "applying")]),
+    ])
+    poller.stop()
+  })
+
   test("a quiet mark expires after ten minutes, not before", async () => {
-    expect(APPLY_TTL_MS).toBe(600_000)
+    expect(MARK_TTL_MS).toBe(600_000)
     const clock = fakeClock()
     let time = 0
     const emitted: Snapshot[] = []
@@ -475,17 +565,17 @@ describe("startPoller apply marks", () => {
       onSnapshot: (snapshot) => emitted.push(snapshot),
     })
     await poller.ready
-    poller.markApply("ses-1")
-    poller.bindApply("ses-1", "a")
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
     time = 599_000
     clock.fire()
     await flush() // still inside the window → applying, deduped
     time = 601_000
     clock.fire()
-    await flush() // past the window → back to apply
+    await flush() // past the window → back to the durable ladder
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 1]]), [mark("a", "applying")]),
       deriveState(countsFetch([["a", 1]])),
     ])
     poller.stop()
@@ -502,17 +592,17 @@ describe("startPoller apply marks", () => {
       onSnapshot: (snapshot) => emitted.push(snapshot),
     })
     await poller.ready
-    poller.markApply("ses-1")
-    poller.bindApply("ses-1", "a")
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
     time = 601_000
     clock.fire()
-    await flush() // quiet past the window → back to apply
+    await flush() // quiet past the window → back to ready-to-apply
     poller.executionStarted("ses-1") // the sticky activation re-arms on any later execution
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 1]]), [mark("a", "applying")]),
       deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 1]]), [mark("a", "applying")]),
     ])
     poller.stop()
   })
@@ -532,15 +622,15 @@ describe("startPoller apply marks", () => {
       onSnapshot: (snapshot) => emitted.push(snapshot),
     })
     await poller.ready
-    poller.markApply("ses-1")
-    poller.bindApply("ses-1", "a")
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
     clock.fire()
     await flush() // the change vanished → the mark dies with it
     clock.fire()
     await flush() // recreated name → plain state, nothing inherited
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 1]]), [mark("a", "applying")]),
       deriveState(countsFetch([])),
       deriveState(countsFetch([["a", 1]])),
     ])
@@ -558,15 +648,15 @@ describe("startPoller apply marks", () => {
       onSnapshot: (snapshot) => emitted.push(snapshot),
     })
     await poller.ready
-    poller.markApply("ses-1")
-    poller.bindApply("ses-1", "a")
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
     poller.executionStarted("ses-1")
     time = 601_000 // an integration suite can outlive the window while its execution stays open
     clock.fire()
     await flush()
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 1]]), [mark("a", "applying")]),
     ])
     poller.stop()
   })
@@ -582,19 +672,96 @@ describe("startPoller apply marks", () => {
       onSnapshot: (snapshot) => emitted.push(snapshot),
     })
     await poller.ready
-    poller.markApply("ses-1")
-    poller.bindApply("ses-1", "a")
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
     poller.executionStarted("ses-1")
     time = 599_000
     // Succeeded, failed, and interrupted all route to executionEnded; the
-    // three-way distinction is exercised by the 4.1 wiring test.
+    // three-way distinction is exercised by the wiring test.
     poller.executionEnded("ses-1")
     time = 601_000
     clock.fire()
     await flush() // the grace started at the end → still applying
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 1]])),
-      deriveState(countsFetch([["a", 1]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 1]]), [mark("a", "applying")]),
+    ])
+    poller.stop()
+  })
+
+  test("two sessions bound to one proposal resolve to the newest activation", async () => {
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(completeFetch("a")),
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    poller.markSkill("ses-1", "verifying")
+    poller.bindSession("ses-1", "a")
+    time = 1_000
+    poller.markSkill("ses-2", "applying")
+    // The second activation is unbound: nothing visibly changes yet.
+    expect(emitted).toEqual([
+      deriveState(completeFetch("a")),
+      deriveState(completeFetch("a"), [mark("a", "verifying", 0)]),
+    ])
+    poller.bindSession("ses-2", "a")
+    // Newer activation wins: completed work under an applying mark reads ready-for-verification.
+    expect(emitted).toEqual([
+      deriveState(completeFetch("a")),
+      deriveState(completeFetch("a"), [mark("a", "verifying", 0)]),
+      deriveState(completeFetch("a"), [mark("a", "verifying", 0), mark("a", "applying", 1_000)]),
+    ])
+    poller.stop()
+  })
+
+  test("a verifying mark on complete work rests at ready-to-archive once quiet", async () => {
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(completeFetch("a")),
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    poller.markSkill("ses-1", "verifying")
+    poller.bindSession("ses-1", "a")
+    time = 601_000
+    clock.fire()
+    await flush() // quiet past the window → the durable ladder takes over
+    expect(emitted).toEqual([
+      deriveState(completeFetch("a")),
+      deriveState(completeFetch("a"), [mark("a", "verifying", 0)]),
+      deriveState(completeFetch("a")),
+    ])
+    poller.stop()
+  })
+
+  test("unbound activity expires with its mark", async () => {
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(okFetch("a")),
+      schedule: clock.schedule,
+      now: () => time,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    poller.markSkill("ses-1", "exploring")
+    time = 601_000
+    clock.fire()
+    await flush() // quiet past the window → the detached row disappears
+    expect(emitted).toEqual([
+      deriveState(okFetch("a")),
+      deriveState(okFetch("a"), [], "exploring"),
+      deriveState(okFetch("a")),
     ])
     poller.stop()
   })
@@ -602,7 +769,7 @@ describe("startPoller apply marks", () => {
 
 describe("end to end archive flow", () => {
   test("instructions start sets Archiving..., stays sticky through the sync gap, an mv end clears via refresh, and an aborted flow clears via the sweep", async () => {
-    const directory = "/home/jacek/project"
+    const directory = "project"
     const clock = fakeClock()
     let time = 0
     const fetches: FetchResult[] = [
@@ -623,60 +790,40 @@ describe("end to end archive flow", () => {
       now: () => time,
       onSnapshot: (snapshot) => emitted.push(snapshot),
     })
-    const handler = createShellEventHandler({
+    const handler = createToolEventHandler({
       directory,
+      sessionDirectory: () => Promise.resolve(directory),
       markArchive: poller.markArchive,
       endArchive: poller.endArchive,
+      onError: () => {},
     })
     await poller.ready
 
     // Aborted flow first: a start whose end never arrives; the 5-minute sweep is the only clear.
-    handler({
-      type: "session.shell.started",
-      location: { directory },
-      data: {
-        shell: { id: "shell-1", command: 'openspec instructions archive --change "add-change" --json', cwd: directory },
-      },
-    })
+    handler({ tool: "shell", id: "call-1", sessionID: "session-1", input: { command: 'openspec instructions archive --change "add-change" --json', workdir: directory } }, "start")
     time = 301_000
     clock.fire()
     await flush()
 
     // Full flow: start, silent spec-sync gap, then the mutating mv end.
-    handler({
-      type: "session.shell.started",
-      location: { directory },
-      data: {
-        shell: { id: "shell-2", command: 'openspec instructions archive --change "add-change" --json', cwd: directory },
-      },
-    })
+    handler({ tool: "shell", id: "call-2", sessionID: "session-1", input: { command: 'openspec instructions archive --change "add-change" --json', workdir: directory } }, "start")
     clock.fire()
     await flush()
-    handler({
-      type: "session.shell.ended",
-      location: { directory },
-      data: {
-        shell: {
-          id: "shell-3",
-          command: 'mv "openspec/changes/add-change" "openspec/changes/archive/add-change-2026-12-16"',
-          cwd: directory,
-        },
-      },
-    })
+    handler({ tool: "shell", id: "call-3", sessionID: "session-1", input: { command: 'mv "openspec/changes/add-change" "openspec/changes/archive/add-change-2026-12-16"', workdir: directory } }, "end")
     await flush()
 
     expect(calls).toBe(4)
     expect(emitted).toEqual([
       deriveState(completeFetch("add-change")),
-      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change"), archiving("add-change")),
       deriveState(completeFetch("add-change")),
-      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change"), archiving("add-change")),
       { kind: "ok", proposals: [] },
     ])
     poller.stop()
   })
 
-  test("tool before/after drives the poller end to end, with host fallback and duplicate scopes", async () => {
+  test("tool before/after drives the poller end to end, with duplicate scopes", async () => {
     const directory = "project"
     const clock = fakeClock()
     let calls = 0
@@ -696,7 +843,6 @@ describe("end to end archive flow", () => {
       endArchive: poller.endArchive,
       onError: () => {},
     })
-    const hostHandler = createShellEventHandler({ directory, markArchive: poller.markArchive, endArchive: poller.endArchive })
     const toolEvent = (id: string, command: string) => ({
       tool: "shell",
       id,
@@ -711,60 +857,55 @@ describe("end to end archive flow", () => {
     await toolHandler(toolEvent("tool-1", start), "start")
     expect(states).toEqual([
       deriveState(completeFetch("add-change")),
-      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change"), archiving("add-change")),
     ])
 
-    // A duplicate host start records a second scope for the same name.
-    hostHandler({
-      type: "session.shell.started",
-      location: { directory },
-      data: { shell: { id: "host-1", command: start, cwd: directory } },
-    })
+    // A duplicate tool start records a second scope for the same name.
+    await toolHandler(toolEvent("tool-3", start), "start")
     // Unchanged polling output keeps the mark sticky.
     await clock.fire()
     await flush()
     expect(calls).toBe(2)
     expect(states).toEqual([
       deriveState(completeFetch("add-change")),
-      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change"), archiving("add-change")),
     ])
 
-    // First classic end clears only its scope; the host scope keeps the mark.
+    // First classic end clears only its scope; the duplicate scope keeps the mark.
     await toolHandler(toolEvent("tool-1", "openspec archive add-change"), "end")
     await flush()
     expect(calls).toBe(3)
     expect(states).toEqual([
       deriveState(completeFetch("add-change")),
-      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change"), archiving("add-change")),
     ])
 
     // Second classic end removes the last scope, so the mark clears.
-    hostHandler({
-      type: "session.shell.ended",
-      location: { directory },
-      data: { shell: { id: "host-1", command: "openspec archive add-change", cwd: directory } },
-    })
+    await toolHandler(toolEvent("tool-3", "openspec archive add-change"), "end")
     await flush()
     expect(calls).toBe(4)
     expect(states).toEqual([
       deriveState(completeFetch("add-change")),
-      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change"), archiving("add-change")),
       deriveState(completeFetch("add-change")),
     ])
 
     // A fresh tool scope marks again, then a compound move end refreshes immediately.
     await toolHandler(toolEvent("tool-2", start), "start")
     await toolHandler(
-      toolEvent("tool-2", "test ! -e openspec/changes/archive/add-change && mv openspec/changes/add-change openspec/changes/archive/add-change"),
+      toolEvent(
+        "tool-2",
+        "test ! -e openspec/changes/archive/add-change && mv openspec/changes/add-change openspec/changes/archive/add-change",
+      ),
       "end",
     )
     await flush()
     expect(calls).toBe(5)
     expect(states).toEqual([
       deriveState(completeFetch("add-change")),
-      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change"), archiving("add-change")),
       deriveState(completeFetch("add-change")),
-      deriveState(completeFetch("add-change"), new Set(["add-change"])),
+      deriveState(completeFetch("add-change"), archiving("add-change")),
       { kind: "ok", proposals: [] },
     ])
     poller.stop()
@@ -772,7 +913,7 @@ describe("end to end archive flow", () => {
 })
 
 describe("end to end apply flow", () => {
-  test("an activation binds to the first --change command, rides an open execution, and rests after the quiet window", async () => {
+  test("a prompt-selected skill binds to the first name-bearing command, rides an open tool, and rests after the quiet window", async () => {
     const directory = "project"
     const clock = fakeClock()
     let time = 0
@@ -784,70 +925,67 @@ describe("end to end apply flow", () => {
       onSnapshot: (snapshot) => emitted.push(snapshot),
     })
     const sessionDirectory = async () => directory
-    const router = createSessionEventRouter({
-      onSkillEvent: createSkillEventHandler({
-        directory,
-        sessionDirectory,
-        markApply: poller.markApply,
-        onError: () => {},
-      }),
-      onExecutionStarted: poller.executionStarted,
-      onExecutionEnded: poller.executionEnded,
-    })
+    const onPrompt = createPromptHandler({ markSkill: poller.markSkill })
     const onToolEvent = createToolEventHandler({
       directory,
       sessionDirectory,
       markArchive: poller.markArchive,
       endArchive: poller.endArchive,
-      onShellCommand: createApplyBinder({ bindApply: poller.bindApply }),
+      onShellCommand: createSessionBinder({ bind: poller.bindSession }),
       onError: () => {},
     })
+    const onToolStart = (event: ToolEvent) => {
+      poller.executionStarted(event.sessionID)
+      return onToolEvent(event, "start")
+    }
+    const onToolEnd = (event: ToolEvent) => {
+      poller.executionEnded(event.sessionID)
+      return onToolEvent(event, "end")
+    }
 
     await poller.ready
     expect(emitted).toEqual([deriveState(countsFetch([["a", 0]]))])
 
-    // Activation marks the session but binds nothing yet; nothing visibly changes.
-    router({
-      type: "session.skill.activated",
-      location: { directory },
-      data: { sessionID: "ses-1", id: APPLY_SKILL_NAME, name: APPLY_SKILL_NAME, text: "" },
-    })
+    // The prompt's selected skill marks the session applying but binds nothing yet;
+    // nothing visibly changes.
+    onPrompt({ sessionID: "ses-1", prompt: { skills: [{ id: "openspec-apply-change" }] } })
     await flush()
     expect(emitted).toEqual([deriveState(countsFetch([["a", 0]]))])
 
     // The skill's own status command binds the session to change "a" -> Applying....
-    await onToolEvent(
-      {
-        tool: "shell",
-        id: "call-1",
-        sessionID: "ses-1",
-        input: { command: 'openspec status --change "a" --json', workdir: directory },
-      },
-      "start",
-    )
+    await onToolStart({
+      tool: "shell",
+      id: "call-1",
+      sessionID: "ses-1",
+      input: { command: 'openspec status --change "a" --json', workdir: directory },
+    })
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 0]])),
-      deriveState(countsFetch([["a", 0]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 0]]), [mark("a", "applying")]),
     ])
 
-    // An open execution outruns the ten-minute window without a single extra emit.
-    router({ type: "session.execution.started", data: { sessionID: "ses-1" } })
+    // The still-open tool call outruns the ten-minute window without a single extra emit.
     time = 601_000
     clock.fire()
     await flush()
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 0]])),
-      deriveState(countsFetch([["a", 0]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 0]]), [mark("a", "applying")]),
     ])
 
-    // The execution's end starts the grace at that moment, not at the activation's.
-    router({ type: "session.execution.succeeded", data: { sessionID: "ses-1" } })
+    // The tool call's end starts the grace at that moment, not at the activation's.
+    await onToolEnd({
+      tool: "shell",
+      id: "call-1",
+      sessionID: "ses-1",
+      input: { command: 'openspec status --change "a" --json', workdir: directory },
+    })
     time = 1_201_001
     clock.fire()
     await flush()
     expect(emitted).toEqual([
       deriveState(countsFetch([["a", 0]])),
-      deriveState(countsFetch([["a", 0]]), new Set(), new Set(["a"])),
+      deriveState(countsFetch([["a", 0]]), [mark("a", "applying")]),
       deriveState(countsFetch([["a", 0]])),
     ])
     poller.stop()

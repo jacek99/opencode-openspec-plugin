@@ -129,13 +129,6 @@ export function matchArchiveEnd(command: string): ArchiveEnd | undefined {
   return undefined
 }
 
-// Structural slice of the host's session.shell.* events (payload: Shell.Info).
-export type ShellEvent = {
-  readonly type: "session.shell.started" | "session.shell.ended"
-  readonly location?: { readonly directory: string }
-  readonly data: { readonly shell: { readonly id: string; readonly command: string; readonly cwd: string } }
-}
-
 // Structural slice of the host's shell tool execute.before/after events.
 export type ToolEvent = {
   readonly tool: string
@@ -146,7 +139,7 @@ export type ToolEvent = {
 export type ToolPhase = "start" | "end"
 
 /**
- * Route agent shell tool calls into the same mark lifecycle as host shell events. The callback
+ * Route agent shell tool calls into the archive mark lifecycle. The callback
  * never rejects: lookup/observation failures go to `onError`, so the user's shell command runs
  * regardless. A missing `workdir` resolves the owning session's directory.
  */
@@ -172,8 +165,8 @@ export function createToolEventHandler({
       const { command, workdir } = event.input as Record<string, unknown>
       if (typeof command !== "string") return
       if (workdir !== undefined && typeof workdir !== "string") return
-      // Non-archive observers (the apply binder) must see non-archive commands too, so they
-      // ride before the archive-shaped early return; bindApply keeps the first bind only.
+      // Non-archive observers (the session binder) must see non-archive commands too, so they
+      // ride before the archive-shaped early return; bindSession keeps the first bind only.
       if (onShellCommand !== undefined) onShellCommand(event.sessionID, command)
       // Only archive-shaped commands pay the session lookup; every other shell call returns here.
       const action = phase === "start" ? matchArchiveStart(command) : matchArchiveEnd(command)
@@ -184,32 +177,6 @@ export function createToolEventHandler({
       else markArchive(action, event.id)
     } catch (error) {
       onError(error)
-    }
-  }
-}
-
-/**
- * Route host shell events into mark lifecycle calls, ignoring every other project's events.
- * A missing `location` falls back to the shell's own cwd.
- */
-export function createShellEventHandler({
-  directory,
-  markArchive,
-  endArchive,
-}: {
-  directory: string
-  markArchive: (start: ArchiveStart, shellId: string) => void
-  endArchive: (end: ArchiveEnd, shellId: string) => void
-}) {
-  return (event: ShellEvent): void => {
-    const shell = event.data.shell
-    if ((event.location?.directory ?? shell.cwd) !== directory) return
-    if (event.type === "session.shell.started") {
-      const start = matchArchiveStart(shell.command)
-      if (start !== undefined) markArchive(start, shell.id)
-    } else {
-      const end = matchArchiveEnd(shell.command)
-      if (end !== undefined) endArchive(end, shell.id)
     }
   }
 }

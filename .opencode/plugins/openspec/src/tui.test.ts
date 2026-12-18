@@ -6,7 +6,7 @@ import type { ProposalView, Snapshot } from "./state.ts"
 const view = (overrides: Partial<ProposalView>): ProposalView => ({
   name: "add-ci",
   lastModified: "2026-12-14T00:00:00.000Z",
-  state: "apply",
+  state: "ready-to-apply",
   completedTasks: 2,
   totalTasks: 7,
   mostCurrent: false,
@@ -152,14 +152,28 @@ describe("createSnapshotStore", () => {
 })
 
 describe("stateLabel", () => {
-  test("maps every ladder state to its full label", () => {
+  test("maps every state to its full label", () => {
     expect([
-      stateLabel("explore"),
-      stateLabel("propose"),
-      stateLabel("apply"),
+      stateLabel("drafting"),
+      stateLabel("ready-to-apply"),
+      stateLabel("proposing"),
       stateLabel("applying"),
+      stateLabel("ready-for-verification"),
+      stateLabel("verifying"),
       stateLabel("ready-to-archive"),
-    ]).toEqual(["Explore", "Propose", "Ready to apply", "Applying...", "Ready to archive"])
+      stateLabel("archiving"),
+      stateLabel("exploring"),
+    ]).toEqual([
+      "Drafting",
+      "Ready to apply",
+      "Proposing...",
+      "Applying...",
+      "Ready to verify",
+      "Verifying...",
+      "Ready to archive",
+      "Archiving...",
+      "Exploring...",
+    ])
   })
 })
 
@@ -176,14 +190,26 @@ describe("progressBar", () => {
 })
 
 describe("footerParts", () => {
-  test("the counter rides only on the Apply phase, omitted at zero total tasks", () => {
-    expect(footerParts(view({ state: "apply" }))).toEqual({ name: "add-ci", counter: "2/7" })
+  test("the counter rides only while tasks are in progress (ready-to-apply or applying), omitted at zero total tasks", () => {
+    expect(footerParts(view({ state: "ready-to-apply" }))).toEqual({ name: "add-ci", counter: "2/7" })
     expect(footerParts(view({ state: "applying" }))).toEqual({ name: "add-ci", counter: "2/7" })
-    expect(footerParts(view({ state: "explore", completedTasks: 2, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
-    expect(footerParts(view({ state: "propose", completedTasks: 2, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
-    expect(footerParts(view({ state: "ready-to-archive", completedTasks: 2, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "drafting", completedTasks: 2, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "proposing", completedTasks: 2, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "exploring", completedTasks: 2, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "ready-for-verification", completedTasks: 7, totalTasks: 7 }))).toEqual({
+      name: "add-ci",
+      counter: null,
+    })
+    expect(footerParts(view({ state: "verifying", completedTasks: 7, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "ready-to-archive", completedTasks: 2, totalTasks: 7 }))).toEqual({
+      name: "add-ci",
+      counter: null,
+    })
     expect(footerParts(view({ state: "archiving", completedTasks: 7, totalTasks: 7 }))).toEqual({ name: "add-ci", counter: null })
-    expect(footerParts(view({ state: "apply", completedTasks: 0, totalTasks: 0 }))).toEqual({ name: "add-ci", counter: null })
+    expect(footerParts(view({ state: "ready-to-apply", completedTasks: 0, totalTasks: 0 }))).toEqual({
+      name: "add-ci",
+      counter: null,
+    })
   })
 
   test("a message of exactly FOOTER_MAX_WIDTH columns is left alone; one more truncates the name only", () => {
@@ -193,8 +219,12 @@ describe("footerParts", () => {
   })
 
   test("without a counter the name gets the whole budget", () => {
-    expect(footerParts(view({ name: "x".repeat(40), state: "propose", completedTasks: 0, totalTasks: 0 })).name).toBe("x".repeat(40))
-    expect(footerParts(view({ name: "x".repeat(41), state: "propose", completedTasks: 0, totalTasks: 0 })).name).toBe(`${"x".repeat(39)}…`)
+    expect(footerParts(view({ name: "x".repeat(40), state: "proposing", completedTasks: 0, totalTasks: 0 })).name).toBe(
+      "x".repeat(40),
+    )
+    expect(footerParts(view({ name: "x".repeat(41), state: "proposing", completedTasks: 0, totalTasks: 0 })).name).toBe(
+      `${"x".repeat(39)}…`,
+    )
   })
 
   test("astral-plane names never get a surrogate pair split by the cut", () => {

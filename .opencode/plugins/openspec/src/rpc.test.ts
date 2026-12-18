@@ -8,13 +8,19 @@ const eventSchema = openspecRpc.events.updated.schema["~standard"]
 const full: Snapshot = {
   kind: "ok",
   proposals: [
-    { name: "add-ci", lastModified: "2026-12-14", state: "apply", completedTasks: 2, totalTasks: 7, mostCurrent: true },
+    { name: "add-ci", lastModified: "2026-12-14", state: "ready-to-apply", completedTasks: 2, totalTasks: 7, mostCurrent: true },
   ],
 }
 
 describe("rpc snapshot schema (Standard Schema)", () => {
   test("a full ok snapshot passes through unchanged, lastModified included", async () => {
     expect(await output.validate(full)).toEqual({ value: full })
+  })
+
+  test("ok snapshots keep their detached activity on the wire", async () => {
+    const withActivity: Snapshot = { ...full, activity: "exploring" }
+    expect(await output.validate(withActivity)).toEqual({ value: withActivity })
+    expect(await eventSchema.validate({ snapshot: withActivity })).toEqual({ value: { snapshot: withActivity } })
   })
 
   test("an ok value without proposals is rejected", async () => {

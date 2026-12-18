@@ -23,7 +23,7 @@ const ERROR_ROW = "openspec CLI unavailable (requires >= 1.11.0 < 3)"
 const view = (overrides: Partial<ProposalView>): ProposalView => ({
   name: "add-ci",
   lastModified: "2026-12-14T00:00:00.000Z",
-  state: "apply",
+  state: "ready-to-apply",
   completedTasks: 2,
   totalTasks: 7,
   mostCurrent: false,
@@ -37,8 +37,8 @@ afterEach(async () => {
   for (const dispose of disposers.splice(0)) await dispose()
 })
 
-async function renderPanel(snapshot: Snapshot, collapsed = false, width = 64) {
-  const t = await testRender(() => PanelContent(snapshot, collapsed, theme, () => {}), { width, height: 12 })
+async function renderPanel(snapshot: Snapshot, collapsed = false, width = 64, height = 12) {
+  const t = await testRender(() => PanelContent(snapshot, collapsed, theme, () => {}), { width, height })
   disposers.push(() => t.dispose())
   await t.renderOnce()
   return t
@@ -51,7 +51,7 @@ describe("PanelContent", () => {
   test("expanded rows match the snapshot, ▸ on the most-current proposal only", async () => {
     const t = await renderPanel(ok([
       view({ name: "add-ci", mostCurrent: true }),
-      view({ name: "older", state: "propose", completedTasks: 0, totalTasks: 0 }),
+      view({ name: "older", state: "drafting", completedTasks: 0, totalTasks: 0 }),
     ]))
     const frame = t.captureCharFrame()
     expect(frame).toContain("▼ OpenSpec")
@@ -60,18 +60,46 @@ describe("PanelContent", () => {
     expect(frame).toContain("▕███░░░░░░░▏ 2/7")
     expect(frame).toContain("older")
     expect(frame).not.toContain("▸ older")
-    expect(frame).toContain("Propose")
+    expect(frame).toContain("Drafting")
+  })
+
+  test("▸ follows the most-current flag even off the CLI-newest row", async () => {
+    const t = await renderPanel(ok([
+      view({ name: "older", state: "ready-to-archive", completedTasks: 7, totalTasks: 7, mostCurrent: false }),
+      view({ name: "add-ci", mostCurrent: true }),
+    ]))
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("▸ add-ci")
+    expect(frame).toContain("older")
+    expect(frame).not.toContain("▸ older")
   })
 
   test("one row per ladder state", async () => {
     const t = await renderPanel(ok([
-      view({ name: "e", state: "explore", completedTasks: 0, totalTasks: 0 }),
-      view({ name: "p", state: "propose", completedTasks: 0, totalTasks: 0 }),
-      view({ name: "a", state: "apply", completedTasks: 0, totalTasks: 0 }),
-      view({ name: "r", state: "ready-to-archive", completedTasks: 0, totalTasks: 0 }),
-    ]))
+      view({ name: "d", state: "drafting", completedTasks: 0, totalTasks: 0 }),
+      view({ name: "p", state: "proposing", completedTasks: 0, totalTasks: 0 }),
+      view({ name: "e", state: "exploring", completedTasks: 0, totalTasks: 0 }),
+      view({ name: "t", state: "ready-to-apply", completedTasks: 2, totalTasks: 7 }),
+      view({ name: "a", state: "applying", completedTasks: 1, totalTasks: 3 }),
+      view({ name: "v", state: "ready-for-verification", completedTasks: 3, totalTasks: 3 }),
+      view({ name: "w", state: "verifying", completedTasks: 3, totalTasks: 3 }),
+      view({ name: "r", state: "ready-to-archive", completedTasks: 3, totalTasks: 3 }),
+      view({ name: "g", state: "archiving", completedTasks: 3, totalTasks: 3 }),
+    ]), false, 64, 24)
     const frame = t.captureCharFrame()
-    for (const label of ["Explore", "Propose", "Ready to apply", "Ready to archive"]) expect(frame).toContain(label)
+    for (const label of [
+      "Drafting",
+      "Proposing...",
+      "Exploring...",
+      "Applying...",
+      "Ready to verify",
+      "Verifying...",
+      "Ready to archive",
+      "Archiving...",
+    ]) {
+      expect(frame).toContain(label)
+    }
+    expect(frame).toContain("Ready to apply")
   })
 
   test("an archiving proposal renders the Archiving... label in both panel modes", async () => {
@@ -90,20 +118,43 @@ describe("PanelContent", () => {
   })
 
   test("an applying proposal renders the Applying... label in both panel modes", async () => {
-  const snapshot = ok([
-    view({ name: "add-ci", state: "applying", completedTasks: 1, totalTasks: 3, mostCurrent: true }),
-  ])
-  const expanded = await renderPanel(snapshot)
-  const expandedFrame = expanded.captureCharFrame()
-  expect(expandedFrame).toContain("▸ add-ci")
-  expect(expandedFrame).toContain("Applying...")
-  expect(expandedFrame).toContain("▕███░░░░░░░▏ 1/3")
-  const collapsed = await renderPanel(snapshot, true)
-  const collapsedFrame = collapsed.captureCharFrame()
-  expect(collapsedFrame).toContain("Applying... add-ci")
-})
+    const snapshot = ok([
+      view({ name: "add-ci", state: "applying", completedTasks: 1, totalTasks: 3, mostCurrent: true }),
+    ])
+    const expanded = await renderPanel(snapshot)
+    const expandedFrame = expanded.captureCharFrame()
+    expect(expandedFrame).toContain("▸ add-ci")
+    expect(expandedFrame).toContain("Applying...")
+    expect(expandedFrame).toContain("▕███░░░░░░░▏ 1/3")
+    const collapsed = await renderPanel(snapshot, true)
+    const collapsedFrame = collapsed.captureCharFrame()
+    expect(collapsedFrame).toContain("Applying... add-ci")
+  })
 
-test("every visible text is pinned to a theme token, matching the built-in sidebars", async () => {
+  test("a detached activity row rides above the list, never displacing it", async () => {
+    const snapshot: Snapshot = { kind: "ok", proposals: [view({ name: "add-ci", mostCurrent: true })], activity: "exploring" }
+    const t = await renderPanel(snapshot)
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("Exploring...")
+    expect(frame).toContain("▸ add-ci")
+    expect(frame).toContain("Ready to apply")
+    expect(frame).not.toContain("No active proposals")
+  })
+
+  test("the activity row replaces the empty state in both panel modes", async () => {
+    const snapshot: Snapshot = { kind: "ok", proposals: [], activity: "exploring" }
+    const expanded = await renderPanel(snapshot)
+    const expandedFrame = expanded.captureCharFrame()
+    expect(expandedFrame).toContain("▼ OpenSpec")
+    expect(expandedFrame).toContain("Exploring...")
+    expect(expandedFrame).not.toContain("No active proposals")
+    const collapsed = await renderPanel(snapshot, true)
+    const collapsedFrame = collapsed.captureCharFrame()
+    expect(collapsedFrame).toContain("▶ OpenSpec")
+    expect(collapsedFrame).toContain("Exploring...")
+  })
+
+  test("every visible text is pinned to a theme token, matching the built-in sidebars", async () => {
     // Regression: the panel once left fg unset on all but the bar, so it rendered in the
     // raw terminal default color while MCP / opencode-quota panels followed the theme.
     const t = await renderPanel(ok([
@@ -147,10 +198,10 @@ test("every visible text is pinned to a theme token, matching the built-in sideb
     expect(lines(t.captureCharFrame())).toHaveLength(3) // title, name row, state row
   })
 
-  test("collapsed renders the title and the most-current proposal's detail line", async () => {
+  test("collapsed renders the title and the most-current proposal's detail line, wherever it sits", async () => {
     const t = await renderPanel(ok([
+      view({ name: "older", state: "ready-to-archive", completedTasks: 7, totalTasks: 7, mostCurrent: false }),
       view({ name: "add-ci", mostCurrent: true }),
-      view({ name: "older", state: "propose" }),
     ]), true)
     const frame = t.captureCharFrame()
     expect(frame).toContain("▶ OpenSpec")
@@ -159,7 +210,7 @@ test("every visible text is pinned to a theme token, matching the built-in sideb
     expect(frame).not.toContain("▼")
   })
 
-  test("collapsed with no active proposals renders the title alone", async () => {
+  test("collapsed with no active proposals and no activity renders the title alone", async () => {
     const t = await renderPanel(ok([]), true)
     const frame = t.captureCharFrame()
     expect(lines(frame)).toHaveLength(1)
@@ -167,7 +218,7 @@ test("every visible text is pinned to a theme token, matching the built-in sideb
     expect(frame).not.toContain("No active proposals")
   })
 
-  test("expanded with no active proposals renders the empty state row", async () => {
+  test("expanded with no active proposals and no activity renders the empty state row", async () => {
     const t = await renderPanel(ok([]))
     const frame = t.captureCharFrame()
     expect(frame).toContain("▼ OpenSpec")
@@ -202,14 +253,33 @@ async function renderFooter(snapshot: Snapshot, collapsed = true, width = 64) {
 }
 
 describe("FooterContent", () => {
-  test("collapsed shows the most-current proposal: name, then its Apply counter", async () => {
+  test("collapsed shows the most-current proposal: name, then its in-progress counter", async () => {
     const t = await renderFooter(ok([
       view({ name: "add-ci", mostCurrent: true }),
-      view({ name: "older", state: "propose" }),
+      view({ name: "older", state: "drafting" }),
     ]))
     const frame = t.captureCharFrame()
     expect(frame).toContain("add-ci 2/7")
     expect(frame).not.toContain("older")
+  })
+
+  test("the footer follows the most-current flag, not the first row", async () => {
+    const t = await renderFooter(ok([
+      view({ name: "older", state: "ready-to-archive", completedTasks: 7, totalTasks: 7, mostCurrent: false }),
+      view({ name: "add-ci", mostCurrent: true }),
+    ]))
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("add-ci 2/7")
+    expect(frame).not.toContain("older")
+  })
+
+  test("a completed-work row shows its name with no counter", async () => {
+    const t = await renderFooter(ok([
+      view({ name: "add-ci", state: "ready-for-verification", completedTasks: 7, totalTasks: 7, mostCurrent: true }),
+    ]))
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("add-ci")
+    expect(frame).not.toContain("7/7")
   })
 
   test("the item sits at the right end of the footer row", async () => {
@@ -227,7 +297,7 @@ describe("FooterContent", () => {
   })
 
   test("a taskless proposal shows the name with no counter", async () => {
-    const t = await renderFooter(ok([view({ state: "propose", completedTasks: 0, totalTasks: 0 })]))
+    const t = await renderFooter(ok([view({ state: "proposing", completedTasks: 0, totalTasks: 0, mostCurrent: true })]))
     const frame = t.captureCharFrame()
     expect(frame).toContain("add-ci")
     expect(frame).not.toContain("2/7")
@@ -241,7 +311,9 @@ describe("FooterContent", () => {
     expect(frame).not.toContain("x".repeat(36))
   })
 
-  test("zero proposals, no-root, and cli-unavailable render nothing", async () => {
+  test("zero proposals show the activity label; without activity, nothing renders", async () => {
+    const active = await renderFooter({ kind: "ok", proposals: [], activity: "exploring" })
+    expect(active.captureCharFrame().trim()).toBe("Exploring...")
     for (const snapshot of [ok([]), { kind: "no-root" } as Snapshot, { kind: "cli-unavailable" } as Snapshot]) {
       const t = await renderFooter(snapshot)
       expect(t.captureCharFrame().trim()).toBe("")
@@ -317,8 +389,8 @@ describe("Plugin setup", () => {
     expect(layer.commands[0].palette).toBe(true)
 
     // One frame carrying both surfaces: the two slots share one store and one collapse
-    // signal. (OpenTUI's global timeline engine serves one test renderer at a time, so the
-    // second claim can't get its own testRender — and one frame is the stronger assertion.)
+    // signal. (OpenTUI's global timeline engine serves one test renderer at a time, so
+    // the second claim can't get its own testRender — and one frame is the stronger assertion.)
     // hostSidebarVisible simulates the host's own sidebar visibility: flipping it unmounts
     // the panel claim exactly like the host's Hide sidebar keybind (Ctrl+X B).
     const [hostSidebarVisible, setHostSidebarVisible] = createSignal(true)
@@ -353,5 +425,4 @@ describe("Plugin setup", () => {
     expect(removeSlotCalls).toBe(2)
     expect(unsubCalls).toBe(1)
   })
-
 })

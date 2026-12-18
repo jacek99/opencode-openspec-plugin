@@ -3,7 +3,7 @@ import type { LocationRef } from "@opencode/client"
 import { createSignal, For, onCleanup, Show } from "solid-js"
 import type { RGBA, TextNodeOptions } from "@opentui/core"
 import { openspecRpc } from "./rpc.ts"
-import { isSnapshot, type ProposalState, type ProposalView, type Snapshot } from "./state.ts"
+import { isSnapshot, type ActivityPhase, type ProposalState, type ProposalView, type Snapshot } from "./state.ts"
 
 const ERROR_ROW = "openspec CLI unavailable (requires >= 1.11.0 < 3)"
 const EMPTY_ROW = "No active proposals"
@@ -68,12 +68,15 @@ export function createSnapshotStore(
 
 export function stateLabel(state: ProposalState): string {
   const labels: Record<ProposalState, string> = {
-    explore: "Explore",
-    propose: "Propose",
-    apply: "Ready to apply",
+    drafting: "Drafting",
+    "ready-to-apply": "Ready to apply",
+    proposing: "Proposing...",
     applying: "Applying...",
+    "ready-for-verification": "Ready to verify",
+    verifying: "Verifying...",
     "ready-to-archive": "Ready to archive",
     archiving: "Archiving...",
+    exploring: "Exploring...",
   }
   return labels[state]
 }
@@ -100,6 +103,11 @@ function barColor(theme: PanelTheme): string | RGBA {
   return theme.text.feedback.success.base
 }
 
+// ▸ follows the newest live bound mark, so the most-current row may sit anywhere in
+// the CLI's newest-first order; the first row is the no-mark fallback.
+const currentProposal = (snapshot: Extract<Snapshot, { kind: "ok" }>): ProposalView | undefined =>
+  snapshot.proposals.find((proposal) => proposal.mostCurrent) ?? snapshot.proposals[0]
+
 function proposalRow(proposal: ProposalView, theme: PanelTheme) {
   const bar = progressBar(proposal)
   return (
@@ -121,6 +129,13 @@ function proposalRow(proposal: ProposalView, theme: PanelTheme) {
   )
 }
 
+/** Detached session activity (an unbound exploring/proposing mark): one muted label row
+ * above the list, and the empty-state row only when no activity is live. */
+function activityRow(activity: ActivityPhase | undefined, theme: PanelTheme) {
+  if (activity === undefined) return null
+  return <text wrapMode="none" selectable={false} fg={theme.text.muted}>{stateLabel(activity)}</text>
+}
+
 /** Pure map from Snapshot × collapsed to panel content — everything the panel shows is decided here.
  * Exported for the headless render tests (tui.render.test.tsx). */
 export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: PanelTheme, onToggle: () => void) {
@@ -139,11 +154,14 @@ export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: Pane
     )
   }
   if (collapsed) {
-    const newest = snapshot.proposals[0]
+    // The activity label takes the detail line only when the list is empty.
+    const newest = currentProposal(snapshot)
     return (
       <box>
         {title}
-        {newest === undefined ? null : (
+        {newest === undefined ? (
+          activityRow(snapshot.activity, theme)
+        ) : (
           <text wrapMode="none" selectable={false} fg={theme.text.muted}>{`${stateLabel(newest.state)} ${newest.name}`}</text>
         )}
       </box>
@@ -152,8 +170,11 @@ export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: Pane
   return (
     <box>
       {title}
+      {activityRow(snapshot.activity, theme)}
       {snapshot.proposals.length === 0 ? (
-        <text wrapMode="none" selectable={false} fg={theme.text.muted}>{EMPTY_ROW}</text>
+        snapshot.activity === undefined ? (
+          <text wrapMode="none" selectable={false} fg={theme.text.muted}>{EMPTY_ROW}</text>
+        ) : null
       ) : (
         <For each={snapshot.proposals}>{(proposal) => proposalRow(proposal, theme)}</For>
       )}
@@ -161,12 +182,12 @@ export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: Pane
   )
 }
 
-/** Footer message parts for the most-current proposal: its name plus, only in the Apply
- * phase (apply or applying) with tasks, an `X/Y` counter after it. The name alone is cut
- * so the whole message stays within FOOTER_MAX_WIDTH columns. */
+/** Footer message parts for the most-current proposal: its name plus, only while tasks
+ * are in progress (ready-to-apply or applying), an `X/Y` counter after it. The name alone
+ * is cut so the whole message stays within FOOTER_MAX_WIDTH columns. */
 export function footerParts(proposal: ProposalView): { name: string; counter: string | null } {
   const counter =
-    (proposal.state === "apply" || proposal.state === "applying") && proposal.totalTasks > 0
+    (proposal.state === "ready-to-apply" || proposal.state === "applying") && proposal.totalTasks > 0
       ? `${proposal.completedTasks}/${proposal.totalTasks}`
       : null
   const budget = FOOTER_MAX_WIDTH - (counter === null ? 0 : counter.length + 1)
@@ -182,15 +203,25 @@ export function truncateName(name: string, budget: number): string {
 }
 
 /** Pure map for the session footer row item — null whenever there is nothing to show
- * (expanded panel, no-root, cli-unavailable, zero proposals); the sidebar owns every error.
- * The box is opencode-quota's right-align idiom: grow to fill the row's remaining width,
- * then justify to flex-end. Name in muted; the Apply-phase counter shares the sidebar
- * bar color (barColor) so both surfaces tell the same story. Exported for the headless
- * render tests, mirroring PanelContent. */
+ * (expanded panel, no-root, cli-unavailable, zero proposals with no activity); the
+ * sidebar owns every error. The box is opencode-quota's right-align idiom: grow to fill
+ * the row's remaining width, then justify to flex-end. Name in muted; the in-progress
+ * counter shares the sidebar bar color (barColor) so both surfaces tell the same story.
+ * Exported for the headless render tests, mirroring PanelContent. */
 export function FooterContent(snapshot: Snapshot, collapsed: boolean, theme: PanelTheme) {
   if (!collapsed || snapshot.kind !== "ok") return null
-  const newest = snapshot.proposals[0]
-  if (newest === undefined) return null
+  const newest = currentProposal(snapshot)
+  if (newest === undefined) {
+    // Zero proposals: the detached activity label is the only thing worth showing.
+    if (snapshot.activity === undefined) return null
+    return (
+      <box flexDirection="row" justifyContent="flex-end" flexGrow={1000} flexShrink={1} minWidth={0} overflow="hidden">
+        <text wrapMode="none" selectable={false}>
+          <span style={{ fg: theme.text.muted } as Partial<TextNodeOptions>}>{stateLabel(snapshot.activity)}</span>
+        </text>
+      </box>
+    )
+  }
   const { name, counter } = footerParts(newest)
   return (
     <box flexDirection="row" justifyContent="flex-end" flexGrow={1000} flexShrink={1} minWidth={0} overflow="hidden">

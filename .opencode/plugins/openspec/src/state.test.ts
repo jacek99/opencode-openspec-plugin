@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { deriveState } from "./state.ts"
-import type { ProposalView, Snapshot } from "./state.ts"
+import { deriveState, isSnapshot } from "./state.ts"
+import type { LiveMark, ProposalView, Snapshot } from "./state.ts"
 import { openspecRunner } from "./runner.ts"
 import type { ArtifactStatus, FetchResult, Proposal } from "./runner.ts"
 import type { Exec } from "./cli.ts"
@@ -25,152 +25,179 @@ const okViews = (snapshot: Snapshot): ProposalView[] => {
   return snapshot.proposals
 }
 
-describe("deriveState", () => {
-  test("derives the full view model: ladder, most-current head only, counts verbatim", () => {
-    const result = deriveState(
-      fetchOk(
-        proposal({ taskStatus: "complete" }),
-        proposal({
-          name: "beta",
-          lastModified: "2026-12-11T09:00:00.000Z",
-          completedTasks: 1,
-          totalTasks: 9,
-          taskStatus: "in-progress",
-          artifacts: artifacts(["proposal", "done"], ["specs", "ready"], ["tasks", "ready"]),
-        }),
-      ),
-    )
-    expect(result).toEqual({
-      kind: "ok",
-      proposals: [
-        {
-          name: "add-rate-limit",
-          lastModified: "2026-12-12T15:30:00.000Z",
-          state: "ready-to-archive",
-          completedTasks: 2,
-          totalTasks: 4,
-          mostCurrent: true,
-        },
-        {
-          name: "beta",
-          lastModified: "2026-12-11T09:00:00.000Z",
-          state: "apply",
-          completedTasks: 1,
-          totalTasks: 9,
-          mostCurrent: false,
-        },
-      ],
-    })
-  })
+const mark = (name: string, phase: LiveMark["phase"], at = 0): LiveMark => ({ name, phase, at })
 
+const fourDocs = artifacts(["proposal", "done"], ["design", "done"], ["specs", "done"], ["tasks", "done"])
+
+describe("deriveState durable ladder", () => {
   test("complete tasks are ready-to-archive regardless of artifact statuses", () => {
-    const done = proposal({ taskStatus: "complete", artifacts: artifacts(["proposal", "done"], ["specs", "ready"], ["tasks", "blocked"]) })
+    const done = proposal({
+      taskStatus: "complete",
+      artifacts: artifacts(["proposal", "done"], ["specs", "ready"], ["tasks", "blocked"]),
+    })
     const bare = proposal({ name: "bare", taskStatus: "complete", artifacts: [] })
-    expect(okViews(deriveState(fetchOk(done, bare))).map((view) => view.state)).toEqual(["ready-to-archive", "ready-to-archive"])
+    expect(okViews(deriveState(fetchOk(done, bare))).map((view) => view.state)).toEqual([
+      "ready-to-archive",
+      "ready-to-archive",
+    ])
   })
 
-  test("a mark overrides the state ladder for its change", () => {
-    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), new Set(["add-rate-limit"]))
-    expect(okViews(result)[0].state).toBe("archiving")
-  })
-
-  test("fallback marks cover every ready-to-archive row and leave other states alone", () => {
-    const result = deriveState(
-      fetchOk(
-        proposal({ taskStatus: "complete" }),
-        proposal({ name: "beta", taskStatus: "complete" }),
-        proposal({ name: "wip", taskStatus: "in-progress" }),
-      ),
-      new Set(["add-rate-limit", "beta"]),
-    )
-    expect(okViews(result).map((view) => view.state)).toEqual(["archiving", "archiving", "apply"])
-  })
-
-  test("a live heartbeat mark upgrades in-progress apply to applying", () => {
-  const result = deriveState(fetchOk(proposal()), new Set(), new Set(["add-rate-limit"]))
-  expect(okViews(result)[0].state).toBe("applying")
-})
-
-test("a heartbeat mark never upgrades completed tasks", () => {
-  const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), new Set(), new Set(["add-rate-limit"]))
-  expect(okViews(result)[0].state).toBe("ready-to-archive")
-})
-
-test("an archive mark outranks a live heartbeat", () => {
-  const result = deriveState(fetchOk(proposal()), new Set(["add-rate-limit"]), new Set(["add-rate-limit"]))
-  expect(okViews(result)[0].state).toBe("archiving")
-})
-
-test("a mark for a change absent from the fetch adds no row", () => {
-    const result = deriveState(fetchOk(proposal()), new Set(["ghost-change"]))
-    expect(okViews(result)).toHaveLength(1)
-    expect(okViews(result)[0].name).toBe("add-rate-limit")
-  })
-
-  test("error snapshots ignore marks entirely", () => {
-    const marks = new Set(["add-rate-limit"])
-    expect(deriveState({ kind: "no-root" }, marks)).toEqual({ kind: "no-root" })
-    expect(deriveState({ kind: "cli-unavailable" }, marks)).toEqual({ kind: "cli-unavailable" })
-  })
-
-  test("in-progress tasks win over incomplete artifacts → apply (MVP edge 2)", () => {
+  test("in-progress tasks are ready-to-apply even with incomplete artifacts", () => {
     const checked = proposal({
       taskStatus: "in-progress",
       artifacts: artifacts(["proposal", "done"], ["specs", "ready"], ["tasks", "ready"]),
     })
-    expect(okViews(deriveState(fetchOk(checked)))[0].state).toBe("apply")
+    expect(okViews(deriveState(fetchOk(checked)))[0]!.state).toBe("ready-to-apply")
   })
 
-  test("zero-checkbox tasks with core artifacts done → propose (MVP edge 1)", () => {
-    const bare = proposal({
-      name: "bare-minimum",
+  test("zero-checkbox tasks with all four documents done are ready-to-apply", () => {
+    const four = proposal({
+      name: "four-docs",
       taskStatus: "no-tasks",
       completedTasks: 0,
       totalTasks: 0,
-      artifacts: artifacts(["proposal", "done"], ["specs", "done"], ["tasks", "done"], ["design", "ready"]),
+      artifacts: fourDocs,
     })
-    expect(okViews(deriveState(fetchOk(bare)))[0].state).toBe("propose")
+    expect(okViews(deriveState(fetchOk(four)))[0]!.state).toBe("ready-to-apply")
   })
 
-  test("no tasks with partially ready core artifacts → explore (MVP edge 3)", () => {
+  test("a pending or missing design document pins the change at drafting", () => {
+    const pending = proposal({
+      taskStatus: "no-tasks",
+      artifacts: artifacts(["proposal", "done"], ["specs", "done"], ["tasks", "done"], ["design", "ready"]),
+    })
+    const absent = proposal({
+      name: "absent-design",
+      taskStatus: "no-tasks",
+      artifacts: artifacts(["proposal", "done"], ["specs", "done"], ["tasks", "done"]),
+    })
+    expect(okViews(deriveState(fetchOk(pending, absent))).map((view) => view.state)).toEqual(["drafting", "drafting"])
+  })
+
+  test("no tasks with scattered artifacts drafts; a status-less envelope drafts too", () => {
     const partial = proposal({
       taskStatus: "no-tasks",
       artifacts: artifacts(["proposal", "done"], ["specs", "ready"], ["tasks", "done"]),
     })
-    expect(okViews(deriveState(fetchOk(partial)))[0].state).toBe("explore")
-  })
-
-  test("the design artifact never affects the state", () => {
-    const coreDone = artifacts(["proposal", "done"], ["specs", "done"], ["tasks", "done"])
-    expect(okViews(deriveState(fetchOk(proposal({ taskStatus: "no-tasks", artifacts: [...coreDone, { id: "design", status: "blocked" }] }))))[0].state).toBe("propose")
-    expect(okViews(deriveState(fetchOk(proposal({ taskStatus: "no-tasks", artifacts: [{ id: "design", status: "done" }] }))))[0].state).toBe("explore")
-  })
-
-  test("a change missing from the status envelope has no artifacts and reads explore", () => {
-    expect(okViews(deriveState(fetchOk(proposal({ taskStatus: "no-tasks", artifacts: [] }))))[0].state).toBe("explore")
+    expect(okViews(deriveState(fetchOk(partial)))[0]!.state).toBe("drafting")
+    expect(okViews(deriveState(fetchOk(proposal({ taskStatus: "no-tasks", artifacts: [] }))))[0]!.state).toBe("drafting")
   })
 
   test("carries counts and lastModified verbatim", () => {
     const result = deriveState(
-      fetchOk(proposal({ completedTasks: 3, totalTasks: 7, lastModified: "2021-01-01T00:00:00.000Z", taskStatus: "in-progress" })),
+      fetchOk(proposal({ completedTasks: 3, totalTasks: 7, lastModified: "2021-01-01T00:00:00.000Z" })),
     )
     expect(okViews(result)[0]).toEqual({
       name: "add-rate-limit",
       lastModified: "2021-01-01T00:00:00.000Z",
-      state: "apply",
+      state: "ready-to-apply",
       completedTasks: 3,
       totalTasks: 7,
       mostCurrent: true,
     })
   })
 
-  test("an empty fetch is a valid snapshot flagging nothing", () => {
+  test("an empty fetch is a valid snapshot flagging nothing and carrying no activity", () => {
     expect(deriveState(fetchOk())).toEqual({ kind: "ok", proposals: [] })
   })
 
-  test("error fetches pass through as the snapshot", () => {
-    expect(deriveState({ kind: "no-root" })).toEqual({ kind: "no-root" })
-    expect(deriveState({ kind: "cli-unavailable" })).toEqual({ kind: "cli-unavailable" })
+  test("error fetches pass through as the snapshot, ignoring marks and activity", () => {
+    expect(deriveState({ kind: "no-root" }, [mark("add-rate-limit", "archiving")], "exploring")).toEqual({
+      kind: "no-root",
+    })
+    expect(deriveState({ kind: "cli-unavailable" }, [mark("add-rate-limit", "archiving")])).toEqual({
+      kind: "cli-unavailable",
+    })
+  })
+})
+
+describe("deriveState mark overlays", () => {
+  test("an archiving mark overrides the ladder for its change", () => {
+    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), [mark("add-rate-limit", "archiving")])
+    expect(okViews(result)[0]!.state).toBe("archiving")
+  })
+
+  test("an applying mark upgrades in-progress work to applying", () => {
+    const result = deriveState(fetchOk(proposal()), [mark("add-rate-limit", "applying")])
+    expect(okViews(result)[0]!.state).toBe("applying")
+  })
+
+  test("an applying mark over completed tasks reads ready-for-verification", () => {
+    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), [mark("add-rate-limit", "applying")])
+    expect(okViews(result)[0]!.state).toBe("ready-for-verification")
+  })
+
+  test("a verifying mark reads verifying", () => {
+    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), [mark("add-rate-limit", "verifying")])
+    expect(okViews(result)[0]!.state).toBe("verifying")
+  })
+
+  test("a proposing mark reads proposing even over four done documents", () => {
+    const four = proposal({ taskStatus: "no-tasks", artifacts: fourDocs })
+    const result = deriveState(fetchOk(four), [mark("add-rate-limit", "proposing")])
+    expect(okViews(result)[0]!.state).toBe("proposing")
+  })
+
+  test("a bound exploring mark reads exploring", () => {
+    const result = deriveState(fetchOk(proposal()), [mark("add-rate-limit", "exploring")])
+    expect(okViews(result)[0]!.state).toBe("exploring")
+  })
+
+  test("the newest mark wins a same-proposal conflict, across mark kinds", () => {
+    const complete = fetchOk(proposal({ taskStatus: "complete" }))
+    const older = deriveState(complete, [mark("add-rate-limit", "verifying", 10), mark("add-rate-limit", "archiving", 5)])
+    expect(okViews(older)[0]!.state).toBe("verifying")
+    const newer = deriveState(complete, [mark("add-rate-limit", "verifying", 5), mark("add-rate-limit", "archiving", 10)])
+    expect(okViews(newer)[0]!.state).toBe("archiving")
+  })
+
+  test("a mark for a change absent from the fetch adds no row and flags nothing", () => {
+    const result = deriveState(fetchOk(proposal()), [mark("ghost-change", "archiving")])
+    expect(okViews(result)).toHaveLength(1)
+    expect(okViews(result)[0]!.name).toBe("add-rate-limit")
+    expect(okViews(result)[0]!.mostCurrent).toBe(false)
+  })
+})
+
+describe("deriveState most-current and activity", () => {
+  test("with no marks the CLI's newest-first row is flagged", () => {
+    const result = deriveState(
+      fetchOk(proposal({ taskStatus: "complete" }), proposal({ name: "beta", taskStatus: "complete" })),
+    )
+    expect(okViews(result).map((view) => view.mostCurrent)).toEqual([true, false])
+  })
+
+  test("the flag follows the newest live bound mark wherever it sits in CLI order", () => {
+    const result = deriveState(
+      fetchOk(proposal({ taskStatus: "complete" }), proposal({ name: "beta", taskStatus: "complete" })),
+      [mark("beta", "verifying")],
+    )
+    expect(okViews(result).map((view) => view.mostCurrent)).toEqual([false, true])
+  })
+
+  test("a detached activity rides the snapshot once, when given", () => {
+    expect(deriveState(fetchOk(), [], "exploring")).toEqual({ kind: "ok", proposals: [], activity: "exploring" })
+    const withRows = deriveState(fetchOk(proposal()), [], "proposing")
+    expect(withRows).toMatchObject({ kind: "ok", activity: "proposing" })
+    expect(okViews(withRows)[0]!.state).toBe("ready-to-apply")
+    expect(deriveState(fetchOk(proposal()))).not.toHaveProperty("activity")
+  })
+})
+
+describe("isSnapshot", () => {
+  test("accepts ok snapshots with or without activity, and both error envelopes", () => {
+    expect(isSnapshot({ kind: "ok", proposals: [] })).toBe(true)
+    expect(isSnapshot({ kind: "ok", proposals: [], activity: "exploring" })).toBe(true)
+    expect(isSnapshot({ kind: "ok", proposals: [], activity: "proposing" })).toBe(true)
+    expect(isSnapshot({ kind: "no-root" })).toBe(true)
+    expect(isSnapshot({ kind: "cli-unavailable" })).toBe(true)
+  })
+
+  test("rejects malformed kinds, proposals, and activity values", () => {
+    expect(isSnapshot(null)).toBe(false)
+    expect(isSnapshot({ kind: "ok" })).toBe(false)
+    expect(isSnapshot({ kind: "ok", proposals: [], activity: "applying" })).toBe(false)
+    expect(isSnapshot({ kind: "ok", proposals: [], activity: "verifying" })).toBe(false)
   })
 })
 
@@ -242,7 +269,7 @@ describe("deriveState over the runner", () => {
         {
           name: "bare-minimum",
           lastModified: "2026-12-14T01:19:08.323Z",
-          state: "explore",
+          state: "drafting",
           completedTasks: 0,
           totalTasks: 0,
           mostCurrent: true,
@@ -250,7 +277,7 @@ describe("deriveState over the runner", () => {
         {
           name: "add-rate-limit",
           lastModified: "2026-12-14T01:19:08.321Z",
-          state: "apply",
+          state: "ready-to-apply",
           completedTasks: 2,
           totalTasks: 4,
           mostCurrent: false,
