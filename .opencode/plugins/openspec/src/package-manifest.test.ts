@@ -9,6 +9,10 @@ describe("package manifest", () => {
     expect(pkg.private).not.toBe(true)
   })
 
+  test("declares its license", () => {
+    expect(pkg.license).toBe("MIT")
+  })
+
   test("exports both plugin parts", () => {
     expect(pkg.exports).toEqual({
       ".": "./src/index.ts",
