@@ -132,15 +132,29 @@ describe("deriveState mark overlays", () => {
     expect(okViews(result)[0]!.state).toBe("verifying")
   })
 
-  test("a proposing mark reads proposing even over four done documents", () => {
-    const four = proposal({ taskStatus: "no-tasks", artifacts: fourDocs })
-    const result = deriveState(fetchOk(four), [mark("add-rate-limit", "proposing")])
-    expect(okViews(result)[0]!.state).toBe("proposing")
+  test("planning marks hold only drafting rows", () => {
+    const drafting = proposal({ taskStatus: "no-tasks", artifacts: [] })
+    expect(okViews(deriveState(fetchOk(drafting), [mark("add-rate-limit", "exploring")]))[0]!.state).toBe("exploring")
+    expect(okViews(deriveState(fetchOk(drafting), [mark("add-rate-limit", "proposing")]))[0]!.state).toBe("proposing")
   })
 
-  test("a bound exploring mark reads exploring", () => {
-    const result = deriveState(fetchOk(proposal()), [mark("add-rate-limit", "exploring")])
-    expect(okViews(result)[0]!.state).toBe("exploring")
+  test("planning marks yield at ready-to-apply, on both rungs and both phases", () => {
+    // in-progress tasks
+    for (const phase of ["exploring", "proposing"] as const) {
+      expect(okViews(deriveState(fetchOk(proposal()), [mark("add-rate-limit", phase)]))[0]!.state).toBe("ready-to-apply")
+    }
+    // all four planning artifacts done
+    const four = proposal({ taskStatus: "no-tasks", artifacts: fourDocs })
+    for (const phase of ["exploring", "proposing"] as const) {
+      expect(okViews(deriveState(fetchOk(four), [mark("add-rate-limit", phase)]))[0]!.state).toBe("ready-to-apply")
+    }
+  })
+
+  test("planning marks yield at ready-to-archive", () => {
+    const complete = proposal({ taskStatus: "complete" })
+    for (const phase of ["exploring", "proposing"] as const) {
+      expect(okViews(deriveState(fetchOk(complete), [mark("add-rate-limit", phase)]))[0]!.state).toBe("ready-to-archive")
+    }
   })
 
   test("the newest mark wins a same-proposal conflict, across mark kinds", () => {

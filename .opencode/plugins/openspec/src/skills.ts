@@ -37,13 +37,15 @@ export type PromptEvent = {
 const NEW_VALUE_OPTIONS = new Set(["--schema", "--store"])
 
 /** First change name in an `openspec ...` command segment: `new change <name>` positional
- * or `--change <name>` / `--change=<name>`, else undefined. */
-export function matchChangeArg(command: string): string | undefined {
+ * or `--change <name>` / `--change=<name>`, with whether the command creates the change. */
+export function matchChangeArg(command: string): { name: string; created: boolean } | undefined {
   for (const segment of commandSegments(command)) {
     const parts = tokens(segment)
     if (parts[0] !== "openspec") continue
-    const name = newChangeNameTokens(parts) ?? changeArgTokens(parts)
-    if (name !== undefined) return name
+    const positional = newChangeNameTokens(parts)
+    if (positional !== undefined) return { name: positional, created: true }
+    const flagged = changeArgTokens(parts)
+    if (flagged !== undefined) return { name: flagged, created: false }
   }
   return undefined
 }
@@ -74,11 +76,21 @@ const changeArgTokens = (parts: string[]): string | undefined => {
   return undefined
 }
 
-/** Bind a marked session to the change named by its first name-bearing openspec command. */
-export function createSessionBinder({ bind }: { bind: (sessionID: string, name: string) => void }) {
+/** Bind a marked session to the change named by its first name-bearing openspec command;
+ * a `new change` command first promotes the mark to proposing — creating a change is
+ * proposing, whatever the session was doing before. */
+export function createSessionBinder({
+  bind,
+  markSkill,
+}: {
+  bind: (sessionID: string, name: string) => void
+  markSkill?: (sessionID: string, phase: Phase) => void
+}) {
   return (sessionID: string, command: string): void => {
-    const name = matchChangeArg(command)
-    if (name !== undefined) bind(sessionID, name)
+    const change = matchChangeArg(command)
+    if (change === undefined) return
+    if (change.created) markSkill?.(sessionID, "proposing")
+    bind(sessionID, change.name)
   }
 }
 

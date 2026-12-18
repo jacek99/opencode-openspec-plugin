@@ -30,6 +30,21 @@ const completeRow = (name: string): Proposal => ({
 
 const completeFetch = (...names: string[]): FetchResult => ({ kind: "ok", proposals: names.map(completeRow) })
 
+const draftRow = (name: string): Proposal => ({
+  name,
+  lastModified: "2026-12-12T15:30:00.000Z",
+  completedTasks: 0,
+  totalTasks: 0,
+  taskStatus: "no-tasks",
+  artifacts: [],
+})
+
+// All four planning artifacts done: the no-tasks row the durable ladder reads as ready-to-apply.
+const plannedRow = (name: string): Proposal => ({
+  ...draftRow(name),
+  artifacts: ["proposal", "design", "specs", "tasks"].map((id) => ({ id, status: "done" as const })),
+})
+
 const applyRowAt = (name: string, completedTasks: number): Proposal => ({
   name,
   lastModified: "2026-12-12T15:30:00.000Z",
@@ -456,14 +471,17 @@ describe("startPoller session marks", () => {
   })
 
   test("an unbound proposing activity moves onto the row at its first bind", async () => {
-    const { emitted, poller } = startTest([countsFetch([["a", 0]])])
+    // A drafting row: past the durable gate a planning mark yields, so the overlay
+    // this test exercises needs the row still at drafting.
+    const drafting: FetchResult = { kind: "ok", proposals: [draftRow("a")] }
+    const { emitted, poller } = startTest([drafting])
     await poller.ready
     poller.markSkill("ses-1", "proposing")
     poller.bindSession("ses-1", "a")
     expect(emitted).toEqual([
-      deriveState(countsFetch([["a", 0]])),
-      deriveState(countsFetch([["a", 0]]), [], "proposing"),
-      deriveState(countsFetch([["a", 0]]), [mark("a", "proposing")]),
+      deriveState(drafting),
+      deriveState(drafting, [], "proposing"),
+      deriveState(drafting, [mark("a", "proposing")]),
     ])
     poller.stop()
   })
@@ -987,6 +1005,140 @@ describe("end to end apply flow", () => {
       deriveState(countsFetch([["a", 0]])),
       deriveState(countsFetch([["a", 0]]), [mark("a", "applying")]),
       deriveState(countsFetch([["a", 0]])),
+    ])
+    poller.stop()
+  })
+})
+
+describe("end to end planning flow", () => {
+  // Mirrors index.ts wiring: prompt handler, tool handler, and the promoting binder.
+  const wiring = (poller: ReturnType<typeof startPoller>) => {
+    const directory = "project"
+    const onPrompt = createPromptHandler({ markSkill: poller.markSkill })
+    const onToolEvent = createToolEventHandler({
+      directory,
+      sessionDirectory: () => Promise.resolve(directory),
+      markArchive: poller.markArchive,
+      endArchive: poller.endArchive,
+      onShellCommand: createSessionBinder({ bind: poller.bindSession, markSkill: poller.markSkill }),
+      onError: () => {},
+    })
+    const onToolStart = (event: ToolEvent) => {
+      poller.executionStarted(event.sessionID)
+      return onToolEvent(event, "start")
+    }
+    const onToolEnd = (event: ToolEvent) => {
+      poller.executionEnded(event.sessionID)
+      return onToolEvent(event, "end")
+    }
+    const shell = (id: string, sessionID: string, command: string): ToolEvent => ({
+      tool: "shell",
+      id,
+      sessionID,
+      input: { command, workdir: directory },
+    })
+    return { onPrompt, onToolStart, onToolEnd, shell }
+  }
+
+  test("a CLI capture promotes exploring to proposing; landed artifacts flip the row to ready-to-apply under a live mark", async () => {
+    const clock = fakeClock()
+    const emitted: Snapshot[] = []
+    // The dogfood sequence scripted: "x" appears once `new change` creates it, done
+    // artifacts land last; "older" anchors CLI order so ▸ is observable.
+    const before: FetchResult = { kind: "ok", proposals: [draftRow("older")] }
+    const created: FetchResult = { kind: "ok", proposals: [draftRow("older"), draftRow("x")] }
+    const planned: FetchResult = { kind: "ok", proposals: [draftRow("older"), plannedRow("x")] }
+    const fetches = [before, created, planned]
+    let calls = 0
+    const poller = startPoller({
+      fetch: () => {
+        const result = fetches[Math.min(calls, fetches.length - 1)]
+        calls++
+        return Promise.resolve(result)
+      },
+      schedule: clock.schedule,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    const { onPrompt, onToolStart, onToolEnd, shell } = wiring(poller)
+    await poller.ready
+    expect(emitted).toEqual([deriveState(before)])
+
+    // The explore skill marks the session exploring; nothing is bound yet.
+    onPrompt({ sessionID: "ses-1", prompt: { skills: [{ id: "openspec-explore" }] } })
+    expect(emitted).toEqual([deriveState(before), deriveState(before, [], "exploring")])
+
+    // The capture's `new change` command promotes the mark to proposing — the same
+    // activation path a proposing skill selection takes — then binds it to "x", which
+    // the fetch has not seen yet, so ▸ detaches with the ghost mark until it lands.
+    await onToolStart(shell("call-1", "ses-1", 'openspec new change "x"'))
+    await onToolEnd(shell("call-1", "ses-1", 'openspec new change "x"'))
+    // The binder rides both tool phases: the end pass re-marks proposing (a fresh
+    // unbound planning mark surfaces as activity) and binds again — the same pair.
+    expect(emitted).toEqual([
+      deriveState(before),
+      deriveState(before, [], "exploring"),
+      deriveState(before, [], "proposing"),
+      deriveState(before, [mark("x", "proposing")]),
+      deriveState(before, [], "proposing"),
+      deriveState(before, [mark("x", "proposing")]),
+    ])
+
+    // The next poll sees the new change: proposing holds its drafting row, and ▸
+    // follows the live mark to "x" wherever the CLI order puts it.
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(before),
+      deriveState(before, [], "exploring"),
+      deriveState(before, [], "proposing"),
+      deriveState(before, [mark("x", "proposing")]),
+      deriveState(before, [], "proposing"),
+      deriveState(before, [mark("x", "proposing")]),
+      deriveState(created, [mark("x", "proposing")]),
+    ])
+
+    // All four artifacts land: the durable gate reads ready-to-apply and the planning
+    // mark yields within one poll tick — mark still live, so ▸ stays on "x".
+    clock.fire()
+    await flush()
+    expect(emitted).toEqual([
+      deriveState(before),
+      deriveState(before, [], "exploring"),
+      deriveState(before, [], "proposing"),
+      deriveState(before, [mark("x", "proposing")]),
+      deriveState(before, [], "proposing"),
+      deriveState(before, [mark("x", "proposing")]),
+      deriveState(created, [mark("x", "proposing")]),
+      deriveState(planned, [mark("x", "proposing")]),
+    ])
+    poller.stop()
+  })
+
+  test("a new change command promotes an applying session to proposing", async () => {
+    const clock = fakeClock()
+    const emitted: Snapshot[] = []
+    const fetch: FetchResult = { kind: "ok", proposals: [applyRow("a"), draftRow("x")] }
+    const poller = startPoller({
+      fetch: () => Promise.resolve(fetch),
+      schedule: clock.schedule,
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    const { onPrompt, onToolStart, shell } = wiring(poller)
+    await poller.ready
+
+    // Apply skill + its status command: "a" reads applying.
+    onPrompt({ sessionID: "ses-1", prompt: { skills: [{ id: "openspec-apply-change" }] } })
+    await onToolStart(shell("call-1", "ses-1", 'openspec status --change "a" --json'))
+    expect(emitted).toEqual([deriveState(fetch), deriveState(fetch, [mark("a", "applying")])])
+
+    // The same session now captures a new change: the mark promotes to proposing and
+    // rebinds — "a" stops reading as applying; "x" reads proposing, with ▸.
+    await onToolStart(shell("call-2", "ses-1", 'openspec new change "x"'))
+    expect(emitted).toEqual([
+      deriveState(fetch),
+      deriveState(fetch, [mark("a", "applying")]),
+      deriveState(fetch, [], "proposing"),
+      deriveState(fetch, [mark("x", "proposing")]),
     ])
     poller.stop()
   })
