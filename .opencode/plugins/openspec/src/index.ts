@@ -35,9 +35,28 @@ export default Plugin.define({
             }),
         }),
       )
+      // Marks survive the host's mid-session plugin reload: one directory-scoped blob, written
+      // through per mutation and seeded back before the first publish, so a row mid-apply never
+      // flips to its durable label. A failed read or write logs and degrades — never throws.
+      const marksKey = `marks:${ctx.location.directory}`
       poller = startPoller({
         // The service daemon's cwd is $HOME, not the project — every CLI spawn is pinned to it.
         fetch: () => openspecRunner({ cwd: ctx.location.directory }),
+        loadMarks: () =>
+          Effect.runPromise(
+            ctx.storage.get(marksKey).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("OpenSpec mark restore failed", error).pipe(Effect.as(undefined)),
+              ),
+            ),
+          ),
+        // JSON round-trip drops undefined `bound` so the blob fits the host's Json contract.
+        saveMarks: (marks) =>
+          Effect.runPromise(
+            ctx.storage.set(marksKey, JSON.parse(JSON.stringify(marks))).pipe(
+              Effect.catch((error) => Effect.logWarning("OpenSpec mark save failed", error)),
+            ),
+          ),
         // Bridge from the Effect-free poller into the host's RPC stream; fires once per actual change.
         onSnapshot: (snapshot) => void Effect.runFork(registration.events.emit("updated", { snapshot })),
       })
