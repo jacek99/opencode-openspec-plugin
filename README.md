@@ -2,7 +2,8 @@
 
 OpenCode OpenSpec status plugin
 
-An OpenCode plugin that surfaces OpenSpec proposals natively in the OpenCode TUI: a collapsible sidebar with per-proposal state and task progress, a status-bar fallback, and an overview page. The plugin is ready to use and install — see [docs/PRD.md](docs/PRD.md) for requirements and [docs/MVP.md](docs/MVP.md) for the accepted execution plan.
+An OpenCode plugin that surfaces OpenSpec proposals natively in the OpenCode TUI: a collapsible sidebar with per-proposal state and task progress,
+a status-bar fallback.
 
 ## Install
 
@@ -20,7 +21,10 @@ However, they require constant context switching between multiple parallel sessi
 can be challenging. Especially over long coding sessions.
 
 This plugin is designed to instantly inform you visually where you are in any particular
-OpenSpec coding session within OpenCode and quickly restore your mental contet for that session.
+OpenSpec coding session within OpenCode and quickly restore your mental context.
+
+It also allows to keep all your OpenSpec proposals in a healthy state and avoid forgetting to
+verify or archive them at the end of the 'apply' coding phase.
 
 ## Screenshots
 
