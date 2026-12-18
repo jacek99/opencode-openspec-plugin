@@ -6,6 +6,7 @@ import TuiPlugin, { FooterContent, PanelContent } from "./tui.tsx"
 
 type Context = Parameters<typeof TuiPlugin.setup>[0]
 import type { ProposalView, Snapshot } from "./state.ts"
+import type { ReadyAction } from "./launcher.ts"
 
 // Spec scenarios: openspec/specs/proposal-sidebar/spec.md — every render path is
 // asserted headlessly against the captured character frame (AGENTS.md testing rule).
@@ -168,7 +169,7 @@ describe("PanelContent", () => {
     }
     expect(fg(t, "▼ OpenSpec").equals(RGBA.fromHex(theme.text.base))).toBe(true)
     expect(fg(t, "▸ add-ci").equals(RGBA.fromHex(theme.text.base))).toBe(true)
-    expect(fg(t, "Ready to archive").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    expect(fg(t, "Ready to archive").equals(RGBA.fromHex(theme.text.feedback.success.base))).toBe(true)
     expect(fg(t, "▕██████████▏ 7/7").equals(RGBA.fromHex(theme.text.feedback.success.base))).toBe(true)
 
     const empty = await renderPanel(ok([]))
@@ -181,9 +182,9 @@ describe("PanelContent", () => {
     expect(fg(collapsed, "▶ OpenSpec").equals(RGBA.fromHex(theme.text.base))).toBe(true)
     expect(fg(collapsed, "Ready to apply add-ci").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
 
-    // The no-tasks branch renders its own label span (no bar sibling) — same muted token.
+    // The no-tasks branch renders its own label span (no bar sibling) — the same ready-label token.
     const noTasks = await renderPanel(ok([view({ name: "add-ci", completedTasks: 0, totalTasks: 0 })]))
-    expect(fg(noTasks, "Ready to apply").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    expect(fg(noTasks, "Ready to apply").equals(RGBA.fromHex(theme.text.feedback.success.base))).toBe(true)
   })
 
   test("a proposal without tasks renders the state label with no bar", async () => {
@@ -242,6 +243,102 @@ describe("PanelContent", () => {
   test("no-root renders nothing", async () => {
     const t = await renderPanel({ kind: "no-root" })
     expect(t.captureCharFrame().trim()).toBe("")
+  })
+})
+
+describe("ready-label launcher", () => {
+  test("ready labels read success-colored and launch; every other label stays muted and inert", async () => {
+    const launched: Array<[ReadyAction["verb"], string]> = []
+    const onReadyAction = (action: ReadyAction, changeName: string) => launched.push([action.verb, changeName])
+    const rows = [
+      view({ name: "d", state: "drafting", completedTasks: 0, totalTasks: 0 }),
+      view({ name: "p", state: "proposing", completedTasks: 0, totalTasks: 0 }),
+      view({ name: "e", state: "exploring", completedTasks: 0, totalTasks: 0 }),
+      view({ name: "t", state: "ready-to-apply", completedTasks: 2, totalTasks: 7 }),
+      view({ name: "a", state: "applying", completedTasks: 1, totalTasks: 3 }),
+      view({ name: "v", state: "ready-for-verification", completedTasks: 3, totalTasks: 3 }),
+      view({ name: "w", state: "verifying", completedTasks: 3, totalTasks: 3 }),
+      view({ name: "r", state: "ready-to-archive", completedTasks: 3, totalTasks: 3 }),
+      view({ name: "g", state: "archiving", completedTasks: 3, totalTasks: 3 }),
+    ]
+    const t = await testRender(() => PanelContent(ok(rows), false, theme, () => {}, onReadyAction), { width: 64, height: 24 })
+    disposers.push(() => t.dispose())
+    await t.renderOnce()
+
+    // Affordance: the three ready labels share the bar's success token; every other label stays muted.
+    const fgOf = (label: string) => {
+      const span = t.captureSpans().lines.flatMap((line) => line.spans).find((s) => s.text.includes(label))
+      if (!span) throw new Error(`no span containing "${label}"`)
+      return span.fg
+    }
+    for (const label of ["Ready to apply", "Ready to verify", "Ready to archive"]) {
+      expect(fgOf(label).equals(RGBA.fromHex(theme.text.feedback.success.base))).toBe(true)
+    }
+    for (const label of ["Drafting", "Proposing...", "Exploring...", "Applying...", "Verifying...", "Archiving..."]) {
+      expect(fgOf(label).equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    }
+
+    // Click target: only the ready labels respond. Row i's label line sits at y = 2 + 2i.
+    for (let i = 0; i < rows.length; i++) {
+      await t.mockMouse.click(2, 2 + 2 * i)
+    }
+    expect(launched).toEqual([
+      ["apply", "t"],
+      ["verify", "v"],
+      ["archive", "r"],
+    ])
+  })
+
+  test("a wired label click starts the session turn; a busy session queues the next click", async () => {
+    const prompts: Array<Record<string, unknown>> = []
+    let sessionStatus: "idle" | "running" = "idle"
+    let removeSlotCalls = 0
+    const slotClaims: Array<{ append: string; render: (input?: { sessionID?: string }) => JSX.Element }> = []
+    const context = {
+      client: {
+        rpc: () => ({
+          get: () => Promise.resolve(ok([view({ name: "add-ci", mostCurrent: true })])),
+          events: { on: () => () => {} },
+        }),
+        session: {
+          prompt: (input: Record<string, unknown>) => {
+            prompts.push(input)
+            return Promise.resolve({})
+          },
+        },
+      },
+      data: { session: { status: () => sessionStatus } },
+      location: undefined,
+      ui: {
+        slot: (claim: { append: string; render: (input?: { sessionID?: string }) => JSX.Element }) => {
+          slotClaims.push(claim)
+          return () => { removeSlotCalls++ }
+        },
+      },
+      keymap: { layer: () => {} },
+      theme,
+    } as unknown as Context
+
+    const cleanup = await TuiPlugin.setup(context)
+    const t = await testRender(() => slotClaims[0]!.render({ sessionID: "ses-e2e" }), { width: 64, height: 8 })
+    disposers.push(() => t.dispose())
+    await t.waitForFrame((frame) => frame.includes("▸ add-ci") && frame.includes("Ready to apply"))
+
+    // Idle: the click starts the turn immediately — skill attached, change named, no delivery mode.
+    await t.mockMouse.click(3, 2)
+    expect(prompts).toEqual([
+      { sessionID: "ses-e2e", text: "openspec apply add-ci", skills: [{ id: "openspec-apply-change" }] },
+    ])
+
+    // Busy: the next click queues behind the running turn; repeating it adds nothing.
+    sessionStatus = "running"
+    await t.mockMouse.click(3, 2)
+    await t.mockMouse.click(3, 2)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toMatchObject({ delivery: "queue" })
+
+    await cleanup?.()
+    expect(removeSlotCalls).toBe(2)
   })
 })
 
@@ -355,7 +452,7 @@ describe("FooterContent", () => {
 
 describe("Plugin setup", () => {
   test("starts expanded; palette command and title click toggle collapse; cleanup disposes both slots and the store", async () => {
-    const slotClaims: Array<{ append: string; render: () => JSX.Element }> = []
+    const slotClaims: Array<{ append: string; render: (input?: { sessionID?: string }) => JSX.Element }> = []
     let layerFactory: (() => {
       mode: string
       commands: Array<{ id: string; title: string; palette?: boolean; run: () => void }>
@@ -371,7 +468,7 @@ describe("Plugin setup", () => {
       },
       location: undefined,
       ui: {
-        slot: (claim: { append: string; render: () => JSX.Element }) => {
+        slot: (claim: { append: string; render: (input?: { sessionID?: string }) => JSX.Element }) => {
           slotClaims.push(claim)
           return () => { removeSlotCalls++ }
         },
@@ -396,7 +493,7 @@ describe("Plugin setup", () => {
     const [hostSidebarVisible, setHostSidebarVisible] = createSignal(true)
     const t = await testRender(() => (
       <box>
-        <Show when={hostSidebarVisible()}>{slotClaims[0]!.render()}</Show>
+        <Show when={hostSidebarVisible()}>{slotClaims[0]!.render({ sessionID: "ses-setup" })}</Show>
         {slotClaims[1]!.render()}
       </box>
     ), { width: 64, height: 8 })

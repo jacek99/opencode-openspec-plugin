@@ -7,8 +7,9 @@ context: |
   (non-archived) proposals, a most-current marker (newest lastModified), per-proposal
   state (Explore / Propose / Apply), an X/Y task progress bar (yellow while in
   progress, green when ready to archive), a status-bar fallback when the sidebar is
-  collapsed, and an overview page opened by a manual command. The UI is read-only:
-  no write or archive actions from it.
+  collapsed, and an overview page opened by a manual command. The UI is a launcher: it
+  never writes or archives directly — clicking a ready status label starts a session
+  turn running the matching bundled lifecycle skill.
 
   Domain: developer tooling bridging the OpenCode coding agent and spec-driven
   development with OpenSpec.

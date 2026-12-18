@@ -3,6 +3,8 @@ import type { LocationRef } from "@opencode/client"
 import { createSignal, For, onCleanup, Show } from "solid-js"
 import type { RGBA, TextNodeOptions } from "@opentui/core"
 import { openspecRpc } from "./rpc.ts"
+import { createReadyActionLauncher, launchAction } from "./launcher.ts"
+import type { ReadyAction } from "./launcher.ts"
 import { isSnapshot, type ActivityPhase, type ProposalState, type ProposalView, type Snapshot } from "./state.ts"
 
 const ERROR_ROW = "openspec CLI unavailable (requires >= 1.11.0 < 3)"
@@ -99,7 +101,7 @@ type PanelTheme = {
   }
 }
 
-function barColor(theme: PanelTheme): string | RGBA {
+function successBase(theme: PanelTheme): string | RGBA {
   return theme.text.feedback.success.base
 }
 
@@ -108,20 +110,32 @@ function barColor(theme: PanelTheme): string | RGBA {
 const currentProposal = (snapshot: Extract<Snapshot, { kind: "ok" }>): ProposalView | undefined =>
   snapshot.proposals.find((proposal) => proposal.mostCurrent) ?? snapshot.proposals[0]
 
-function proposalRow(proposal: ProposalView, theme: PanelTheme) {
+/** A ready row's click hands (action, changeName) to the slot-closure launcher. */
+type OnReadyAction = (action: ReadyAction, changeName: string) => void
+
+function proposalRow(proposal: ProposalView, theme: PanelTheme, onReadyAction?: OnReadyAction) {
   const bar = progressBar(proposal)
+  // Ready labels are launchers: success-colored like the bar, and a click hands
+  // (action, changeName) to the wired handler. Every other label stays muted and inert.
+  const action = launchAction(proposal.state)
+  const labelColor = action === undefined ? theme.text.muted : successBase(theme)
+  const labelMouseDown =
+    action === undefined || onReadyAction === undefined ? undefined : () => onReadyAction(action, proposal.name)
   return (
     <box>
       <text wrapMode="none" selectable={false} fg={theme.text.base}>{`${proposal.mostCurrent ? "▸" : " "} ${proposal.name}`}</text>
       {/* Spans rather than a template string so the label and the colored bar share one text line. */}
-      <text wrapMode="none" selectable={false}>
+      {/* The label LINE carries the click: OpenTUI dispatches mouse events to text
+          elements, not spans (SpanProps carries no handlers), so the label and its bar
+          share the click target — the name line above stays inert. */}
+      <text wrapMode="none" selectable={false} onMouseDown={labelMouseDown}>
         {bar === null ? (
-          <span style={{ fg: theme.text.muted } as Partial<TextNodeOptions>}>{stateLabel(proposal.state)}</span>
+          <span style={{ fg: labelColor } as Partial<TextNodeOptions>}>{stateLabel(proposal.state)}</span>
         ) : (
           [
-            <span style={{ fg: theme.text.muted } as Partial<TextNodeOptions>}>{`${stateLabel(proposal.state)} `}</span>,
+            <span style={{ fg: labelColor } as Partial<TextNodeOptions>}>{`${stateLabel(proposal.state)} `}</span>,
             // SpanProps types style as empty; the reconciler applies style.fg to the text node.
-            <span style={{ fg: barColor(theme) } as Partial<TextNodeOptions>}>{bar}</span>,
+            <span style={{ fg: successBase(theme) } as Partial<TextNodeOptions>}>{bar}</span>,
           ]
         )}
       </text>
@@ -137,8 +151,15 @@ function activityRow(activity: ActivityPhase | undefined, theme: PanelTheme) {
 }
 
 /** Pure map from Snapshot × collapsed to panel content — everything the panel shows is decided here.
+ * `onReadyAction` is optional so headless render tests can drive the panel unwired.
  * Exported for the headless render tests (tui.render.test.tsx). */
-export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: PanelTheme, onToggle: () => void) {
+export function PanelContent(
+  snapshot: Snapshot,
+  collapsed: boolean,
+  theme: PanelTheme,
+  onToggle: () => void,
+  onReadyAction?: OnReadyAction,
+) {
   if (snapshot.kind === "no-root") return null
   const title = (
     <text wrapMode="none" selectable={false} fg={theme.text.base} onMouseDown={onToggle}>
@@ -176,7 +197,7 @@ export function PanelContent(snapshot: Snapshot, collapsed: boolean, theme: Pane
           <text wrapMode="none" selectable={false} fg={theme.text.muted}>{EMPTY_ROW}</text>
         ) : null
       ) : (
-        <For each={snapshot.proposals}>{(proposal) => proposalRow(proposal, theme)}</For>
+        <For each={snapshot.proposals}>{(proposal) => proposalRow(proposal, theme, onReadyAction)}</For>
       )}
     </box>
   )
@@ -206,7 +227,7 @@ export function truncateName(name: string, budget: number): string {
  * (expanded panel, no-root, cli-unavailable, zero proposals with no activity); the
  * sidebar owns every error. The box is opencode-quota's right-align idiom: grow to fill
  * the row's remaining width, then justify to flex-end. Name in muted; the in-progress
- * counter shares the sidebar bar color (barColor) so both surfaces tell the same story.
+ * counter shares the sidebar success token so both surfaces tell the same story.
  * Exported for the headless render tests, mirroring PanelContent. */
 export function FooterContent(snapshot: Snapshot, collapsed: boolean, theme: PanelTheme) {
   if (!collapsed || snapshot.kind !== "ok") return null
@@ -227,7 +248,7 @@ export function FooterContent(snapshot: Snapshot, collapsed: boolean, theme: Pan
     <box flexDirection="row" justifyContent="flex-end" flexGrow={1000} flexShrink={1} minWidth={0} overflow="hidden">
       <text wrapMode="none" selectable={false}>
         <span style={{ fg: theme.text.muted } as Partial<TextNodeOptions>}>{counter === null ? name : `${name} `}</span>
-        {counter === null ? null : <span style={{ fg: barColor(theme) } as Partial<TextNodeOptions>}>{counter}</span>}
+        {counter === null ? null : <span style={{ fg: successBase(theme) } as Partial<TextNodeOptions>}>{counter}</span>}
       </text>
     </box>
   )
@@ -249,9 +270,20 @@ export default Plugin.define({
     // inside the slot's own subtree and disposes it with that subtree. We mirror
     // opencode-quota's live-proven shape: its SidebarPanel registers this identical
     // cleanup in the component body.
-    const SidebarSlot = () => {
+    const SidebarSlot = (props: { sessionID: string }) => {
       setSidebarMounts((n) => n + 1)
       onCleanup(() => setSidebarMounts((n) => n - 1))
+      // One launcher per claim mount: the dedupe set lives with the mounted panel, the
+      // session status is read at click time, and a host without session.prompt (older
+      // than the devDep contract) gets an inert panel.
+      const onReadyAction = createReadyActionLauncher({
+        sessionID: props.sessionID,
+        prompt:
+          typeof context.client.session?.prompt === "function"
+            ? (input) => context.client.session.prompt(input)
+            : undefined,
+        status: (sessionID) => context.data.session.status(sessionID),
+      })
       return (
         // Show's function-child receives an ACCESSOR, not the value — that was the
         // `snapshot.proposals.length` crash. Plain children instead: the children getter
@@ -260,14 +292,14 @@ export default Plugin.define({
           {(() => {
             const snapshot = store.snapshot()
             if (!snapshot) return null
-            return PanelContent(snapshot, collapsed(), context.theme, () => setCollapsed(!collapsed()))
+            return PanelContent(snapshot, collapsed(), context.theme, () => setCollapsed(!collapsed()), onReadyAction)
           })()}
         </Show>
       )
     }
     const removeSlot = context.ui.slot({
       append: "sidebar.content",
-      render: () => <SidebarSlot />,
+      render: (input) => <SidebarSlot sessionID={input.sessionID} />,
     })
     // Second contribution from the same store and collapse signal: the footer fallback.
     // The row slot, not the `.status` sub-slot: `.status` renders between the host's own
