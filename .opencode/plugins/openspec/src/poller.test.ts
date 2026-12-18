@@ -3,7 +3,8 @@ import { ARCHIVE_MARK_TTL_MS, MARK_TTL_MS, POLL_INTERVAL_MS, startPoller } from 
 import { createToolEventHandler } from "./archive.ts"
 import type { ToolEvent } from "./archive.ts"
 import { createPromptHandler, createSessionBinder } from "./skills.ts"
-import type { Now, Schedule } from "./poller.ts"
+import type { Now, Schedule, StoredSessionMarks } from "./poller.ts"
+import type { Phase } from "./skills.ts"
 import { deriveState } from "./state.ts"
 import type { LiveMark, Snapshot } from "./state.ts"
 import type { FetchResult, Proposal } from "./runner.ts"
@@ -1140,6 +1141,316 @@ describe("end to end planning flow", () => {
       deriveState(fetch, [], "proposing"),
       deriveState(fetch, [mark("x", "proposing")]),
     ])
+    poller.stop()
+  })
+})
+
+describe("startPoller mark persistence", () => {
+  // Stored-blob fixtures: verbatim SessionMark fields, activatedAt 0 like the mark() helper.
+  const storedMark = (phase: Phase, bound?: string, lastActive = 0) => ({ phase, activatedAt: 0, bound, lastActive })
+  const storedBlob = (marks: Record<string, ReturnType<typeof storedMark>>): unknown => ({ version: 1, marks })
+
+  test("every session-mark mutation writes the current map through saveMarks", async () => {
+    const clock = fakeClock()
+    let time = 0
+    const saves: StoredSessionMarks[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 0]])),
+      schedule: clock.schedule,
+      now: () => time,
+      saveMarks: (value) => {
+        saves.push(value)
+        return Promise.resolve()
+      },
+      onSnapshot: () => {},
+    })
+    await poller.ready
+    poller.markSkill("ses-1", "verifying")
+    await flush()
+    expect(saves).toEqual([
+      { version: 1, marks: { "ses-1": { phase: "verifying", activatedAt: 0, bound: undefined, lastActive: 0 } } },
+    ])
+    poller.bindSession("ses-1", "a")
+    await flush()
+    expect(saves[1]).toEqual({
+      version: 1,
+      marks: { "ses-1": { phase: "verifying", activatedAt: 0, bound: "a", lastActive: 0 } },
+    })
+    time = 5_000
+    poller.executionEnded("ses-1")
+    await flush()
+    expect(saves[2]).toEqual({
+      version: 1,
+      marks: { "ses-1": { phase: "verifying", activatedAt: 0, bound: "a", lastActive: 5_000 } },
+    })
+    poller.sessionIdle("ses-1")
+    await flush()
+    expect(saves[3]).toEqual({ version: 1, marks: {} })
+    expect(saves.length).toBe(4)
+    poller.stop()
+  })
+
+  test("archive marks, archive ends, and execution starts never write", async () => {
+    const clock = fakeClock()
+    const saves: StoredSessionMarks[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(completeFetch("a")),
+      schedule: clock.schedule,
+      saveMarks: (value) => {
+        saves.push(value)
+        return Promise.resolve()
+      },
+      onSnapshot: () => {},
+    })
+    await poller.ready
+    poller.markArchive({ kind: "named", name: "a" }, "shell-1")
+    poller.endArchive({ kind: "move" }, "shell-1")
+    poller.executionStarted("ses-1")
+    await flush()
+    expect(saves).toEqual([])
+    poller.markSkill("ses-1", "applying")
+    await flush()
+    expect(saves.length).toBe(1)
+    poller.stop()
+  })
+
+  test("a slow save never lets an older map land after a newer one", async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const written: StoredSessionMarks[] = []
+    let calls = 0
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 0]])),
+      schedule: fakeClock().schedule,
+      now: () => 0,
+      saveMarks: (value) => {
+        calls++
+        if (calls === 1)
+          return gate.then(() => {
+            written.push(value)
+          })
+        written.push(value)
+        return Promise.resolve()
+      },
+      onSnapshot: () => {},
+    })
+    await poller.ready
+    poller.markSkill("ses-1", "applying") // save 1: gated, snapshot taken now
+    poller.bindSession("ses-1", "a") // queued behind save 1
+    await flush() // the chain starts save 1, which blocks on the gate
+    expect(calls).toBe(1)
+    expect(written).toEqual([])
+    release?.()
+    await flush()
+    expect(calls).toBe(2)
+    // Save 1 landed first and carries the pre-bind snapshot; save 2 carries the rebind.
+    expect(written).toEqual([
+      { version: 1, marks: { "ses-1": { phase: "applying", activatedAt: 0, bound: undefined, lastActive: 0 } } },
+      { version: 1, marks: { "ses-1": { phase: "applying", activatedAt: 0, bound: "a", lastActive: 0 } } },
+    ])
+    poller.stop()
+  })
+
+  test("a tick dropping vanished-bound marks writes the emptied table", async () => {
+    const clock = fakeClock()
+    const fetches = [countsFetch([["a", 0]]), countsFetch([])]
+    let calls = 0
+    const saves: StoredSessionMarks[] = []
+    const poller = startPoller({
+      fetch: () => {
+        const result = fetches[Math.min(calls, fetches.length - 1)]
+        calls++
+        return Promise.resolve(result)
+      },
+      schedule: clock.schedule,
+      saveMarks: (value) => {
+        saves.push(value)
+        return Promise.resolve()
+      },
+      onSnapshot: () => {},
+    })
+    await poller.ready
+    poller.markSkill("ses-1", "applying")
+    poller.bindSession("ses-1", "a")
+    await flush()
+    expect(saves.length).toBe(2)
+    clock.fire()
+    await flush()
+    expect(saves.length).toBe(3)
+    expect(saves[2]).toEqual({ version: 1, marks: {} })
+    poller.stop()
+  })
+
+  test("a stored applying mark shows on the FIRST post-reload snapshot", async () => {
+    const clock = fakeClock()
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 0]])),
+      schedule: clock.schedule,
+      now: () => 0,
+      loadMarks: () => Promise.resolve(storedBlob({ "ses-1": storedMark("applying", "a") })),
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 0]]), [mark("a", "applying")])])
+    poller.stop()
+  })
+
+  test("a mark created while the stored table is still being read is not clobbered", async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 0], ["b", 0]])),
+      schedule: fakeClock().schedule,
+      now: () => 0,
+      loadMarks: () =>
+        gate.then(() =>
+          storedBlob({
+            "ses-1": storedMark("applying", "a"), // loses to the fresh verifying mark
+            "ses-2": storedMark("applying", "b"), // untouched → seeds
+          }),
+        ),
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    poller.markSkill("ses-1", "verifying") // mutation mid-read: wins over the stale row
+    poller.bindSession("ses-1", "a")
+    release?.()
+    await poller.ready
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 0], ["b", 0]]), [mark("a", "verifying"), mark("b", "applying")]),
+    ])
+    poller.stop()
+  })
+
+  test("a mark deleted while the stored table is still being read stays deleted", async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(completeFetch("a")),
+      schedule: fakeClock().schedule,
+      now: () => 0,
+      loadMarks: () => gate.then(() => storedBlob({ "ses-1": storedMark("verifying", "a") })),
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    poller.markSkill("ses-1", "verifying")
+    poller.bindSession("ses-1", "a")
+    poller.sessionIdle("ses-1") // the verify turn ended mid-read: the mark must not come back
+    release?.()
+    await poller.ready
+    expect(emitted).toEqual([deriveState(completeFetch("a"))])
+    poller.stop()
+  })
+
+  test("a stale stored mark is discarded and never re-arms", async () => {
+    const clock = fakeClock()
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 1]])),
+      schedule: clock.schedule,
+      now: () => 601_000, // the stored mark's lastActive (0) is already past the TTL at restore
+      loadMarks: () => Promise.resolve(storedBlob({ "ses-1": storedMark("applying", "a") })),
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
+    poller.executionStarted("ses-1") // nothing to re-arm: the row rests at the durable ladder
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
+    poller.stop()
+  })
+
+  test("missing, malformed, or future-version storage starts clean and never throws", async () => {
+    const bad: unknown[] = [
+      undefined,
+      null,
+      "junk",
+      { version: 2, marks: {} },
+      { version: 1 },
+      { version: 1, marks: null },
+      { version: 1, marks: { s: { phase: "archiving", activatedAt: 0, lastActive: 0 } } },
+      { version: 1, marks: { s: { phase: "applying", activatedAt: Number.NaN, lastActive: 0 } } },
+      { version: 1, marks: { s: { phase: "applying", activatedAt: 0, lastActive: 0, bound: 42 } } },
+    ]
+    for (const value of bad) {
+      const clock = fakeClock()
+      const emitted: Snapshot[] = []
+      const poller = startPoller({
+        fetch: () => Promise.resolve(countsFetch([["a", 1]])),
+        schedule: clock.schedule,
+        loadMarks: () => Promise.resolve(value),
+        onSnapshot: (snapshot) => emitted.push(snapshot),
+      })
+      await poller.ready
+      expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
+      poller.stop()
+    }
+  })
+
+  test("a failing read starts clean, same as memory-only", async () => {
+    const clock = fakeClock()
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 1]])),
+      schedule: clock.schedule,
+      loadMarks: () => Promise.reject(new Error("storage down")),
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    expect(emitted).toEqual([deriveState(countsFetch([["a", 1]]))])
+    poller.stop()
+  })
+
+  test("a restored mark rides the existing quiet window", async () => {
+    const clock = fakeClock()
+    let time = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(countsFetch([["a", 1]])),
+      schedule: clock.schedule,
+      now: () => time,
+      loadMarks: () => Promise.resolve(storedBlob({ "ses-1": storedMark("applying", "a") })),
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    time = 599_000
+    clock.fire()
+    await flush() // still inside the window → applying, deduped
+    time = 601_000
+    clock.fire()
+    await flush() // past the window → back to the durable ladder
+    expect(emitted).toEqual([
+      deriveState(countsFetch([["a", 1]]), [mark("a", "applying")]),
+      deriveState(countsFetch([["a", 1]])),
+    ])
+    poller.stop()
+  })
+
+  test("a restored mark bound to a vanished change is dropped on the first fetch", async () => {
+    const clock = fakeClock()
+    const fetches = [okFetch("a"), okFetch("a", "gone")]
+    let calls = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => {
+        const result = fetches[Math.min(calls, fetches.length - 1)]
+        calls++
+        return Promise.resolve(result)
+      },
+      schedule: clock.schedule,
+      loadMarks: () => Promise.resolve(storedBlob({ "ses-1": storedMark("applying", "gone") })),
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    clock.fire()
+    await flush() // the bound name reappears later: a recreated change starts unmarked
+    expect(emitted).toEqual([deriveState(okFetch("a")), deriveState(okFetch("a", "gone"))])
     poller.stop()
   })
 })

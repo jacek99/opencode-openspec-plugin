@@ -14,6 +14,8 @@ export const MARK_TTL_MS = 10 * 60_000
 export type Fetch = () => Promise<FetchResult>
 export type Schedule = (callback: () => void, ms: number) => () => void
 export type Now = () => number
+export type LoadMarks = () => Promise<unknown>
+export type SaveMarks = (value: StoredSessionMarks) => Promise<void>
 
 const scheduleTimeout: Schedule = (callback, ms) => {
   const timer = setTimeout(callback, ms)
@@ -22,11 +24,35 @@ const scheduleTimeout: Schedule = (callback, ms) => {
 
 const realNow: Now = () => Date.now()
 
+// Trust boundary for the stored blob: anything off-shape — wrong version, unknown phase,
+// non-finite times, non-string bound — discards the whole value, so corrupt or future-shaped
+// storage starts clean rather than crashing or half-loading.
+const PHASES: ReadonlySet<Phase> = new Set(["exploring", "proposing", "applying", "verifying"])
+
+const parseStoredMarks = (value: unknown): StoredSessionMarks["marks"] | undefined => {
+  if (value === undefined || typeof value !== "object" || value === null) return undefined
+  const { version, marks } = value as { version?: unknown; marks?: unknown }
+  if (version !== 1 || typeof marks !== "object" || marks === null) return undefined
+  const parsed: StoredSessionMarks["marks"] = {}
+  for (const [sessionID, entry] of Object.entries(marks)) {
+    if (typeof entry !== "object" || entry === null) return undefined
+    const { phase, activatedAt, bound, lastActive } = entry as Record<string, unknown>
+    if (typeof phase !== "string" || !PHASES.has(phase as Phase)) return undefined
+    if (typeof activatedAt !== "number" || !Number.isFinite(activatedAt)) return undefined
+    if (typeof lastActive !== "number" || !Number.isFinite(lastActive)) return undefined
+    if (bound !== undefined && typeof bound !== "string") return undefined
+    parsed[sessionID] = { phase: phase as Phase, activatedAt, bound, lastActive }
+  }
+  return parsed
+}
+
 export type PollerOptions = {
   fetch?: Fetch
   schedule?: Schedule
   intervalMs?: number
   now?: Now
+  loadMarks?: LoadMarks
+  saveMarks?: SaveMarks
   onSnapshot: (snapshot: Snapshot) => void
 }
 
@@ -34,6 +60,10 @@ export type PollerOptions = {
 // inherit the previous binding, exploring and proposing start unbound; a name-bearing openspec
 // command binds an unbound mark and rebinds on a differing name; liveness is per derivation.
 type SessionMark = { phase: Phase; activatedAt: number; bound: string | undefined; lastActive: number }
+
+// The durable copy of the mark table: verbatim mark fields under a version tag, so a future
+// shape change can be told apart and starts clean. Written through on every mutation.
+export type StoredSessionMarks = { version: 1; marks: Record<string, SessionMark> }
 
 /**
  * Poll the runner and publish derived snapshots. The first cycle runs at start, the next only
@@ -45,13 +75,17 @@ type SessionMark = { phase: Phase; activatedAt: number; bound: string | undefine
  * its session has an open execution or stayed active within `MARK_TTL_MS`; an archive mark
  * lives until swept at `ARCHIVE_MARK_TTL_MS`. A bound change name drops when it vanishes, so
  * a recreated change never inherits it. Same-proposal conflicts resolve inside deriveState
- * by mark time, and each cycle reconciles marks against a successful fetch.
+ * by mark time, and each cycle reconciles marks against a successful fetch. Session marks also
+ * survive a host reload — written through to `saveMarks` and seeded back by the first cycle,
+ * before it publishes, so a row mid-apply never flips to its durable label.
  */
 export function startPoller({
   fetch = openspecRunner,
   schedule = scheduleTimeout,
   intervalMs = POLL_INTERVAL_MS,
   now = realNow,
+  loadMarks,
+  saveMarks,
   onSnapshot,
 }: PollerOptions) {
   let stopped = false
@@ -63,6 +97,12 @@ export function startPoller({
   // Archive command marks: name → touch time.
   const archiveMarks = new Map<string, number>()
   const sessionMarks = new Map<string, SessionMark>()
+  // Restore bookkeeping: sessions mutated (created or deleted) while the first read is in
+  // flight always win over whatever storage returns.
+  let restoreStarted = false
+  let restoring = loadMarks !== undefined
+  const mutatedDuringRestore = new Set<string>()
+  let saveChain: Promise<void> = Promise.resolve()
   // Every session with an open execution: one may start before its session is marked.
   const openExecutions = new Set<string>()
   // Shells keep the exact names they marked so a classic archive end clears just its own scope.
@@ -116,6 +156,45 @@ export function startPoller({
     publish(deriveState(lastFetch, liveMarks(), activity()))
   }
 
+  const noteMutation = (sessionID: string): void => {
+    if (restoring) mutatedDuringRestore.add(sessionID)
+  }
+
+  // Serialised write-through: an older map can never land after a newer one, and entries are
+  // copied at call time so a queued save cannot pick up later in-place mutations. A failed
+  // write costs exactly what memory-only ever did — the bridge logs, the chain lives on.
+  const persist = (): void => {
+    if (saveMarks === undefined) return
+    const marks = Object.fromEntries([...sessionMarks].map(([sessionID, entry]) => [sessionID, { ...entry }]))
+    saveChain = saveChain.then(() => saveMarks({ version: 1, marks })).catch(() => {})
+  }
+
+  // Seeds marks back exactly once, racing the first fetch so both settle before the first
+  // publish: sessions mutated while the read was in flight stay settled (created or deleted),
+  // and already-stale entries die here so a long-absent restart starts clean, never re-armed.
+  const restore = async (): Promise<void> => {
+    if (loadMarks === undefined || restoreStarted) return
+    restoreStarted = true
+    try {
+      const parsed = parseStoredMarks(await loadMarks())
+      let seeded = false
+      if (parsed !== undefined) {
+        for (const [sessionID, entry] of Object.entries(parsed)) {
+          if (mutatedDuringRestore.has(sessionID)) continue
+          if (now() - entry.lastActive >= MARK_TTL_MS) continue
+          sessionMarks.set(sessionID, entry)
+          seeded = true
+        }
+      }
+      // Converge storage to the seeded table so a back-to-back second reload restores it too.
+      if (seeded) persist()
+    } catch {
+      // A failed read starts clean, same as memory-only — the bridge logs.
+    } finally {
+      restoring = false
+    }
+  }
+
   // A classic end clears a name only when no other scope (e.g. duplicate tool + host start) still references it.
   const isScoped = (name: string): boolean => {
     for (const names of scopes.values()) if (names.includes(name)) return true
@@ -140,20 +219,24 @@ export function startPoller({
     }
     inFlight = true
     try {
-      const fetchResult = await fetch()
+      // The first cycle also seeds persisted marks back; both settle before the first publish.
+      const [fetchResult] = await Promise.all([fetch(), restore()])
       if (fetchResult.kind === "ok") {
         for (const name of archiveMarks.keys()) {
           if (!fetchResult.proposals.some((proposal) => proposal.name === name)) archiveMarks.delete(name)
         }
         // A bound session mark dies with its bound change; a recreated name never inherits it.
+        let marksVanished = false
         for (const [sessionID, entry] of sessionMarks) {
           if (
             entry.bound !== undefined &&
             !fetchResult.proposals.some((proposal) => proposal.name === entry.bound)
           ) {
             sessionMarks.delete(sessionID)
+            marksVanished = true
           }
         }
+        if (marksVanished) persist()
       }
       for (const [name, touched] of archiveMarks) {
         if (now() - touched > ARCHIVE_MARK_TTL_MS) archiveMarks.delete(name)
@@ -211,6 +294,8 @@ export function startPoller({
       const bound = phase === "applying" || phase === "verifying" ? prev?.bound : undefined
       const time = now()
       sessionMarks.set(sessionID, { phase, activatedAt: time, bound, lastActive: time })
+      noteMutation(sessionID)
+      persist()
       emitCurrent()
     },
     bindSession: (sessionID: string, name: string): void => {
@@ -218,6 +303,8 @@ export function startPoller({
       const entry = sessionMarks.get(sessionID)
       if (entry === undefined || entry.bound === name) return
       entry.bound = name
+      noteMutation(sessionID)
+      persist()
       emitCurrent()
     },
     executionStarted: (sessionID: string): void => {
@@ -228,7 +315,11 @@ export function startPoller({
       // Ending only starts the grace window: open → quiet never flips a live mark off.
       openExecutions.delete(sessionID)
       const entry = sessionMarks.get(sessionID)
-      if (entry !== undefined) entry.lastActive = now()
+      if (entry !== undefined) {
+        entry.lastActive = now()
+        noteMutation(sessionID)
+        persist()
+      }
     },
     sessionIdle: (sessionID: string): void => {
       // Verify ends with its turn: resting on idle keeps (h) without a TTL flicker mid-report.
@@ -236,6 +327,8 @@ export function startPoller({
       const idle = sessionMarks.get(sessionID)
       if (idle !== undefined && idle.phase === "verifying") {
         sessionMarks.delete(sessionID)
+        noteMutation(sessionID)
+        persist()
         emitCurrent()
       }
     },
