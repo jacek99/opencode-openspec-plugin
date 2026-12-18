@@ -21,7 +21,7 @@ An OpenCode TUI plugin that surfaces OpenSpec proposals natively:
 - **Data source**: shell out to the `openspec` CLI JSON — `openspec list --json` + `openspec status --all --json`, joined per change on `name` ↔ `changeName`. No file parsing.
 - **State model**: artifact readiness mirrored onto the PRD states (below). The PRD's "Propose = all 4 files" is dropped: `design.md` is optional in OpenSpec, and the 2.0.0 CLI's `isComplete`/planning signals count it (spec-driven default schema) — so we do **not** use those booleans at all; we derive from `artifacts[].status` + task status.
 - **Refresh**: poll every 10 s (single named constant, `POLL_INTERVAL_MS`). OpenCode has no file-content events; polling is the official pattern.
-- **Scope**: all 6 capabilities above; local install only (`.opencode/plugins/`); npm publish deferred. Read-only plugin — no write/archive actions from the UI.
+- **Scope**: all 6 capabilities above; installed as the published npm package (`opencode plugin add opencode-openspec`) or as a local copy under `.opencode/plugins/`. Read-only plugin — no write/archive actions from the UI.
 - **Stack**: TypeScript, `@opencode/plugin` + `@opencode/plugin/tui` (SolidJS + OpenTUI), targeting OpenCode v2.5.x. Tests: `bun test` over fixture CLI JSON (Bun is the plugin host runtime; install if absent).
 
 ## Data & state model
@@ -117,7 +117,7 @@ Issue: [#8](https://github.com/jacek99/opencode-openspec-plugin/issues/8).
 
 ## Out of scope
 
-npm publish; OpenCode V1 plugin API; openspec CLI < 1.11.0 or >= 3; any write or archive action from the UI (plugin is read-only; `openspec archive` stays on the CLI); file-watchers (polling is the sanctioned pattern); upstream contributions; the overview page (dropped: [issue #10](https://github.com/jacek99/opencode-openspec-plugin/issues/10) closed as wontdo).
+OpenCode V1 plugin API; openspec CLI < 1.11.0 or >= 3; any write or archive action from the UI (plugin is read-only; `openspec archive` stays on the CLI); file-watchers (polling is the sanctioned pattern); upstream contributions; the overview page (dropped: [issue #10](https://github.com/jacek99/opencode-openspec-plugin/issues/10) closed as wontdo).
 
 ## Open details (defaults chosen — confirm at acceptance)
 

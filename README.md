@@ -4,6 +4,14 @@ OpenCode OpenSpec status plugin
 
 An OpenCode plugin that surfaces OpenSpec proposals natively in the OpenCode TUI: a collapsible sidebar with per-proposal state and task progress, a status-bar fallback, and an overview page. Currently in planning — see [docs/PRD.md](docs/PRD.md) for requirements and [docs/MVP.md](docs/MVP.md) for the accepted execution plan.
 
+## Install
+
+```sh
+opencode plugin add opencode-openspec
+```
+
+The plugin is registered globally and loads in every project with an OpenSpec root.
+
 ## Development environment
 
 The repo's agent capabilities (skills, subagents) are managed as dependencies with [APM — the Agent Package Manager](https://github.com/microsoft/apm). One manifest (`apm.yml`) declares them; `apm.lock.yaml` pins each package to a commit with a SHA-256 hash per deployed file.
