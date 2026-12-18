@@ -70,25 +70,27 @@ const durableState = (proposal: Proposal): ProposalState => {
 }
 
 // The newest live bound mark drives the row instead; a finished apply completes into
-// a verification hint rather than flipping straight to ready-to-archive.
-const markedState = (proposal: Proposal, phase: LiveMark["phase"]): ProposalState => {
+// a verification hint rather than flipping straight to ready-to-archive. Planning marks
+// (exploring/proposing) hold only drafting rows — past the gate the durable ladder wins,
+// so a live planning session can never pin a ready change below its files.
+const markedState = (durable: ProposalState, phase: LiveMark["phase"]): ProposalState => {
   switch (phase) {
     case "archiving":
       return "archiving"
     case "exploring":
-      return "exploring"
     case "proposing":
-      return "proposing"
+      return durable === "drafting" ? phase : durable
     case "applying":
-      return proposal.taskStatus === "complete" ? "ready-for-verification" : "applying"
+      return durable === "ready-to-archive" ? "ready-for-verification" : "applying"
     case "verifying":
       return "verifying"
   }
 }
 
 /** Map a fetch to the render-ready snapshot: the newest live bound mark drives each row
- * (same-proposal conflicts resolve by `at`), ▸ follows that mark with the CLI's
- * newest-first order as fallback, counts verbatim, and at most one detached activity. */
+ * (same-proposal conflicts resolve by `at`) — planning marks overlay only drafting rows,
+ * elsewhere the durable ladder wins — ▸ follows that mark with the CLI's newest-first
+ * order as fallback, counts verbatim, and at most one detached activity. */
 export function deriveState(
   fetch: FetchResult,
   marks: readonly LiveMark[] = [],
@@ -106,10 +108,11 @@ export function deriveState(
     kind: "ok",
     proposals: fetch.proposals.map((proposal, index) => {
       const mark = newest.get(proposal.name)
+      const durable = durableState(proposal)
       return {
         name: proposal.name,
         lastModified: proposal.lastModified,
-        state: mark === undefined ? durableState(proposal) : markedState(proposal, mark.phase),
+        state: mark === undefined ? durable : markedState(durable, mark.phase),
         completedTasks: proposal.completedTasks,
         totalTasks: proposal.totalTasks,
         // ▸ follows the newest live bound mark; with none, the runner's CLI order is newest-first.

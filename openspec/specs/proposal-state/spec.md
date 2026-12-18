@@ -150,7 +150,7 @@ An archiving mark SHALL persist until its owning `openspec archive` command ends
 - **THEN** the mark remains and no immediate fetch is triggered
 
 ### Requirement: Skill-driven state ladder
-Each proposal SHALL be assigned exactly one state: the newest live mark bound to it wins — `archiving`, `exploring`, `proposing`, `verifying`, or `applying` (which reads `ready-for-verification` when its tasks are complete); with no live bound mark, the durable ladder: `ready-to-archive` when tasks are complete; `ready-to-apply` when tasks are in progress or all four artifacts (proposal, design, specs, tasks) are done; `drafting` otherwise.
+Each proposal SHALL be assigned exactly one state. The newest live mark bound to it wins — `archiving`, `verifying`, or `applying` (reading `ready-for-verification` when tasks complete) — except a planning mark (`exploring`/`proposing`), which wins only over `drafting`; at `ready-to-apply` or beyond the durable state wins. Otherwise the durable ladder: `ready-to-archive` when tasks are complete; `ready-to-apply` when tasks are in progress or all four planning artifacts are done; `drafting`.
 
 #### Scenario: Completed tasks rest at ready-to-archive
 - **WHEN** a proposal's tasks are complete and no live mark is bound to it
@@ -177,12 +177,16 @@ Each proposal SHALL be assigned exactly one state: the newest live mark bound to
 - **THEN** its state is `archiving`, regardless of older live marks or the durable ladder
 
 #### Scenario: Live exploring mark overlays the ladder
-- **WHEN** the newest live mark bound to a proposal is exploring
-- **THEN** the proposal's state is `exploring`, overriding its durable ladder state
+- **WHEN** the newest live mark bound to a proposal is exploring and its durable ladder state is `drafting`
+- **THEN** the proposal's state is `exploring`
 
 #### Scenario: Live proposing mark overlays the ladder
-- **WHEN** the newest live mark bound to a proposal is proposing
-- **THEN** the proposal's state is `proposing` even when all four artifacts are done
+- **WHEN** the newest live mark bound to a proposal is proposing and its durable ladder state is `drafting`
+- **THEN** the proposal's state is `proposing`
+
+#### Scenario: A planning mark yields at the durable gate
+- **WHEN** the newest live mark bound to a proposal is exploring or proposing and its durable ladder state is `ready-to-apply` or `ready-to-archive`
+- **THEN** its state is the durable state, not the mark's phase — and it settles there within one poll tick of the durable state arriving
 
 #### Scenario: Live apply mark with tasks in progress
 - **WHEN** the newest live mark bound to a proposal is applying and its tasks are in progress
@@ -240,11 +244,19 @@ Per session, the system SHALL record the newest lifecycle skill activation in th
 - **THEN** no proposal reads as archiving from the activation alone
 
 ### Requirement: Skill mark binding
-A session's mark SHALL bind to a change on the first openspec command it runs that carries a name: positional `openspec new change "<name>"` or `--change "<name>"`. An applying or verifying activation SHALL inherit the binding of the session's previous mark; exploring and proposing activations start unbound. A name-bearing command binds an unbound mark, and rebinds a mark whose binding names a different change. Binding applies to every phase, exploring included; only agent shell tool calls bind.
+A session's mark SHALL bind to a change on the first openspec command it runs that carries a name: positional `openspec new change "<name>"` or `--change "<name>"`. A `new change` command SHALL also promote the phase to proposing. An applying or verifying activation SHALL inherit the previous binding; exploring and proposing start unbound. A name-bearing command binds an unbound mark and rebinds on a differing name. Binding applies to every phase; only agent shell tool calls bind.
 
 #### Scenario: New change command binds
 - **WHEN** a proposing-marked session runs `openspec new change "add-auth"`
 - **THEN** the mark binds to `add-auth` and `add-auth` may read as proposing
+
+#### Scenario: New change promotes an exploring mark
+- **WHEN** an exploring-marked session runs `openspec new change "add-auth"`
+- **THEN** the mark's phase becomes proposing and it binds to `add-auth`, which may read as proposing
+
+#### Scenario: New change promotes an applying mark
+- **WHEN** an applying-marked session runs `openspec new change "add-auth"`
+- **THEN** the mark's phase becomes proposing and binds to `add-auth`; `add-auth` does not read as applying
 
 #### Scenario: First status command binds
 - **WHEN** an applying-marked session runs `openspec status --change "add-ci" --json`

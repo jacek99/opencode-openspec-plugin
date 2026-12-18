@@ -56,7 +56,8 @@ export default Plugin.define({
         sessionDirectory,
         // The same shell commands also bind a marked session to the change its openspec
         // commands name; bindSession binds an unbound mark and rebinds on a differing name.
-        onShellCommand: createSessionBinder({ bind: poller.bindSession }),
+        // A `new change` command promotes the mark to proposing first — CLI capture is proposing.
+        onShellCommand: createSessionBinder({ bind: poller.bindSession, markSkill: poller.markSkill }),
         markArchive: poller.markArchive,
         endArchive: poller.endArchive,
         onError: (error) => void Effect.runFork(Effect.logWarning("OpenSpec archive observer failed", error)),

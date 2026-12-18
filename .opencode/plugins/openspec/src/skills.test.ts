@@ -12,39 +12,53 @@ const SESSION_ID = "ses_d7e97a081ffeHXCMOFSbx7YjEp"
 
 describe("matchChangeArg", () => {
   test("a status command yields the --change name, quotes stripped", () => {
-    expect(matchChangeArg('openspec status --change "simplify-apply-label" --json')).toBe("simplify-apply-label")
+    expect(matchChangeArg('openspec status --change "simplify-apply-label" --json')).toEqual({
+      name: "simplify-apply-label",
+      created: false,
+    })
   })
 
   test("an instructions apply command accepts --change=value", () => {
-    expect(matchChangeArg("openspec instructions apply --change=simplify-apply-label --json")).toBe(
-      "simplify-apply-label",
-    )
+    expect(matchChangeArg("openspec instructions apply --change=simplify-apply-label --json")).toEqual({
+      name: "simplify-apply-label",
+      created: false,
+    })
   })
 
   test("the first openspec --change in a compound command wins", () => {
-    expect(matchChangeArg("git status && openspec status --change first --json && openspec status --change second")).toBe(
-      "first",
-    )
+    expect(matchChangeArg("git status && openspec status --change first --json && openspec status --change second")).toEqual({ name: "first", created: false })
   })
 
   test("a new change command yields its positional name, quotes stripped", () => {
-    expect(matchChangeArg('openspec new change "simplify-apply-label"')).toBe("simplify-apply-label")
+    expect(matchChangeArg('openspec new change "simplify-apply-label"')).toEqual({
+      name: "simplify-apply-label",
+      created: true,
+    })
   })
 
   test("a new change name beats a later --change segment", () => {
-    expect(matchChangeArg('openspec new change "add-auth" && openspec status --change other --json')).toBe("add-auth")
+    expect(matchChangeArg('openspec new change "add-auth" && openspec status --change other --json')).toEqual({
+      name: "add-auth",
+      created: true,
+    })
   })
 
   test("a positional name wins over a --change flag in the same segment", () => {
-    expect(matchChangeArg('openspec new change "add-auth" --change other')).toBe("add-auth")
+    expect(matchChangeArg('openspec new change "add-auth" --change other')).toEqual({ name: "add-auth", created: true })
   })
 
   test("a new change command keeps binding past trailing flags", () => {
-    expect(matchChangeArg('openspec new change "add-auth" --schema "spec-driven"')).toBe("add-auth")
+    expect(matchChangeArg('openspec new change "add-auth" --schema "spec-driven"')).toEqual({
+      name: "add-auth",
+      created: true,
+    })
   })
 
   test("a value-taking flag before the name does not consume it", () => {
-    expect(matchChangeArg('openspec new change --schema "spec-driven" "add-auth"')).toBe("add-auth")
+    expect(matchChangeArg('openspec new change --schema "spec-driven" "add-auth"')).toEqual({
+      name: "add-auth",
+      created: true,
+    })
   })
 
   test("a nameless new change does not bind", () => {
@@ -186,22 +200,33 @@ describe("createPromptHandler", () => {
 })
 
 describe("createSessionBinder", () => {
-  test("binds the session from both the new-change and --change forms", () => {
-    const bound: Array<[string, string]> = []
-    const binder = createSessionBinder({ bind: (sessionID, name) => bound.push([sessionID, name]) })
+  const harness = () => {
+    const calls: string[] = []
+    return {
+      calls,
+      binder: createSessionBinder({
+        bind: (sessionID, name) => calls.push(`bind ${sessionID} ${name}`),
+        markSkill: (sessionID, phase) => calls.push(`mark ${sessionID} ${phase}`),
+      }),
+    }
+  }
+
+  test("a new change command promotes to proposing before binding", () => {
+    const { binder, calls } = harness()
     binder("ses-1", 'openspec new change "add-auth"')
-    binder("ses-1", 'openspec instructions apply --change "simplify-apply-label" --json')
-    expect(bound).toEqual([
-      ["ses-1", "add-auth"],
-      ["ses-1", "simplify-apply-label"],
-    ])
+    expect(calls).toEqual(["mark ses-1 proposing", "bind ses-1 add-auth"])
   })
 
-  test("non-openspec or change-less commands never bind", () => {
-    const bound: Array<[string, string]> = []
-    const binder = createSessionBinder({ bind: (sessionID, name) => bound.push([sessionID, name]) })
-    binder("ses-1", "git status --change simplify-apply-label")
+  test("a --change command binds without promoting", () => {
+    const { binder, calls } = harness()
+    binder("ses-1", 'openspec instructions apply --change "add-auth" --json')
+    expect(calls).toEqual(["bind ses-1 add-auth"])
+  })
+
+  test("nameless and non-openspec commands neither mark nor bind", () => {
+    const { binder, calls } = harness()
     binder("ses-1", "openspec list --json")
-    expect(bound).toEqual([])
+    binder("ses-1", "git status --change simplify-apply-label")
+    expect(calls).toEqual([])
   })
 })
