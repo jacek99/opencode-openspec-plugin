@@ -2,7 +2,7 @@
 
 OpenCode OpenSpec status plugin
 
-An OpenCode plugin that surfaces OpenSpec proposals natively in the OpenCode TUI: a collapsible sidebar with per-proposal state and task progress, a status-bar fallback, and an overview page. Currently in planning — see [docs/PRD.md](docs/PRD.md) for requirements and [docs/MVP.md](docs/MVP.md) for the accepted execution plan.
+An OpenCode plugin that surfaces OpenSpec proposals natively in the OpenCode TUI: a collapsible sidebar with per-proposal state and task progress, a status-bar fallback, and an overview page. The plugin is ready to use and install — see [docs/PRD.md](docs/PRD.md) for requirements and [docs/MVP.md](docs/MVP.md) for the accepted execution plan.
 
 ## Install
 
@@ -11,6 +11,67 @@ opencode plugin add opencode-openspec
 ```
 
 The plugin is registered globally and loads in every project with an OpenSpec root.
+
+## Why?
+
+Parallel AI coding sessions are key in unlocking max productivity with coding agents.
+
+However, they require constant context switching between multiple parallel sessions, which
+can be challenging. Especially over long coding sessions.
+
+This plugin is designed to instantly inform you visually where you are in any particular
+OpenSpec coding session within OpenCode and quickly restore your mental contet for that session.
+
+## Screenshots
+
+The sidebar surfaces each proposal's OpenSpec state through its full lifecycle, from proposing to done:
+
+![Proposing...](docs/images/01-sidebar-proposing.png)
+
+*01 — The OpenSpec section appears in the sidebar while a change is being proposed.*
+
+![Proposing... with the change title visible](docs/images/02-proposing-with-proposal-title.png)
+
+*02 — Proposing... with the change title row visible.*
+
+![Ready to apply](docs/images/03-sidebar-ready-to-apply.png)
+
+*03 — Planning complete: the row flips to "Ready to apply" with the task bar at 0/8.*
+
+![Applying... with progress](docs/images/04-sidebar-applying-progress.png)
+
+*04 — During apply: the progress bar fills as tasks complete (2/8).*
+
+![Ready to verify](docs/images/05-ready-to-verify.png)
+
+*05 — All tasks complete: the row turns "Ready to verify" with a full 8/8 bar.*
+
+![Verifying...](docs/images/06-verifying.png)
+
+*06 — Verifying: the change is reviewed against its artifacts before archiving.*
+
+![Ready to archive](docs/images/07-ready-to-archive.png)
+
+*07 — Verification passed: the row turns "Ready to archive" with a full bar.*
+
+![Archiving...](docs/images/08-archiving.png)
+
+*08 — Archiving: the change is archived and its spec deltas are synced into the main specs.*
+
+![Done](docs/images/09-done.png)
+
+*09 — Done: the archived change leaves the active list and the sidebar returns to its empty state.*
+
+### Actionable Labels
+
+The success-colored `Ready to apply`, `Ready to verify`, and `Ready to archive` labels are clickable: clicking one immediately starts a session turn running the corresponding bundled OpenSpec skill:
+
+- `Ready to apply` → `openspec-apply-change`
+- `Ready to verify` → `openspec-verify-change`
+- `Ready to archive` → `openspec-archive-change`
+
+A click made while a turn is already running is queued.
+
 
 ## Development environment
 
