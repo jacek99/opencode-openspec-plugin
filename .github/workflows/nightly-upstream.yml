@@ -1,0 +1,36 @@
+name: Nightly upstream compatibility
+
+# ci.yml proves the committed dependency versions; this run proves the newest published
+# ones, so an upstream release that breaks the plugin fails a build the next morning.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    # The steps run unvetted upstream code; a hang must not hold the runner for GitHub's 6-hour default.
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .opencode/plugins/openspec
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: develop
+      - uses: jdx/mise-action@v5
+      - run: mise exec -- bun install
+      # Puts the newest openspec CLI on PATH for the live smoke; not a plugin dependency.
+      - run: npm install -g @fission-ai/openspec@latest
+      # Throwaway: moves the OpenCode SDK packages to their newest versions in this runner only.
+      # solid-js follows the range @opentui/solid declares as its peer; npm's `latest` tag can be
+      # a newer major that the SDK does not support yet (Solid 2 today), which is not a plugin break.
+      - run: mise exec -- bun add -d @opencode/plugin@latest @opentui/core@latest @opentui/solid@latest "solid-js@$(npm view @opentui/solid peerDependencies.solid-js)"
+      - run: mise exec -- bunx tsc --noEmit
+      - run: mise exec -- bun test
+        env:
+          NIGHTLY_UPSTREAM_SMOKE: "1"
