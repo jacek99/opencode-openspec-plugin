@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
 import type { LocationRef } from "@opencode/client"
-import { RGBA } from "@opentui/core"
+import { createTextAttributes, RGBA } from "@opentui/core"
 import { createSignal, Show, type JSX } from "solid-js"
 import TuiPlugin, { FooterContent, PanelContent } from "./tui.tsx"
 
@@ -163,12 +163,18 @@ describe("PanelContent", () => {
       view({ name: "add-ci", state: "ready-to-archive", completedTasks: 7, totalTasks: 7, mostCurrent: true }),
     ]))
     const spans = (renderer: Awaited<ReturnType<typeof renderPanel>>) => renderer.captureSpans()
-    const fg = (renderer: Awaited<ReturnType<typeof renderPanel>>, text: string) => {
+    const findSpan = (renderer: Awaited<ReturnType<typeof renderPanel>>, text: string) => {
       const span = spans(renderer).lines.flatMap((line) => line.spans).find((s) => s.text.includes(text))
       if (!span) throw new Error(`no span containing "${text}"`)
-      return span.fg
+      return span
     }
-    expect(fg(t, "▼ OpenSpec").equals(RGBA.fromHex(theme.text.base))).toBe(true)
+    const fg = (renderer: Awaited<ReturnType<typeof renderPanel>>, text: string) => findSpan(renderer, text).fg
+    const attrsOf = (renderer: Awaited<ReturnType<typeof renderPanel>>, text: string) => findSpan(renderer, text).attributes
+    expect(fg(t, "▼").equals(RGBA.fromHex(theme.text.base))).toBe(true)
+    expect(fg(t, "OpenSpec").equals(RGBA.fromHex(theme.text.base))).toBe(true)
+    // Title idiom of the built-in panels: the name is bold, the triangle is not.
+    expect(attrsOf(t, "OpenSpec")).toBe(createTextAttributes({ bold: true }))
+    expect(attrsOf(t, "▼")).toBe(createTextAttributes())
     expect(fg(t, "▸ add-ci").equals(RGBA.fromHex(theme.text.base))).toBe(true)
     expect(fg(t, "Ready to archive").equals(RGBA.fromHex(theme.text.feedback.success.base))).toBe(true)
     expect(fg(t, "▕██████████▏ 7/7").equals(RGBA.fromHex(theme.text.feedback.success.base))).toBe(true)
@@ -180,7 +186,10 @@ describe("PanelContent", () => {
     expect(fg(err, ERROR_ROW).equals(RGBA.fromHex(theme.text.feedback.error.base))).toBe(true)
 
     const collapsed = await renderPanel(ok([view({ name: "add-ci", mostCurrent: true })]), true)
-    expect(fg(collapsed, "▶ OpenSpec").equals(RGBA.fromHex(theme.text.base))).toBe(true)
+    expect(fg(collapsed, "▶").equals(RGBA.fromHex(theme.text.base))).toBe(true)
+    expect(fg(collapsed, "OpenSpec").equals(RGBA.fromHex(theme.text.base))).toBe(true)
+    expect(attrsOf(collapsed, "OpenSpec")).toBe(createTextAttributes({ bold: true }))
+    expect(attrsOf(collapsed, "▶")).toBe(createTextAttributes())
     expect(fg(collapsed, "Ready to apply add-ci").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
 
     // The no-tasks branch renders its own label span (no bar sibling) — the same ready-label token.

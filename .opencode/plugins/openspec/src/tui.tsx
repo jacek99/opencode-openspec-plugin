@@ -9,9 +9,6 @@ import { isSnapshot, type ActivityPhase, type ProposalState, type ProposalView, 
 
 const ERROR_ROW = "openspec CLI unavailable (requires >= 1.11.0 < 3)"
 const EMPTY_ROW = "No active proposals"
-// opencode-quota's exact disclosure triangles (U+25BC expanded / U+25B6 collapsed).
-const TITLE_EXPANDED = "▼ OpenSpec"
-const TITLE_COLLAPSED = "▶ OpenSpec"
 const BAR_CELLS = 10
 export const FOOTER_MAX_WIDTH = 40
 
@@ -167,10 +164,13 @@ export function PanelContent(
   onReadyAction?: OnReadyAction,
 ) {
   if (snapshot.kind === "no-root") return null
+  // Core's sidebar title idiom (mcp/todo/limit): the triangle stays non-bold, the name renders in
+  // <b>, and the click sits on the row box — OpenTUI dispatches mouse events to boxes, not spans.
   const title = (
-    <text wrapMode="none" selectable={false} fg={theme.text.base} onMouseDown={onToggle}>
-      {collapsed ? TITLE_COLLAPSED : TITLE_EXPANDED}
-    </text>
+    <box flexDirection="row" gap={1} onMouseDown={onToggle}>
+      <text wrapMode="none" selectable={false} fg={theme.text.base}>{collapsed ? "▶" : "▼"}</text>
+      <text wrapMode="none" selectable={false} fg={theme.text.base}><b>OpenSpec</b></text>
+    </box>
   )
   if (snapshot.kind === "cli-unavailable") {
     return (

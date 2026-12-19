@@ -7,7 +7,7 @@ The persistent OpenCode sidebar panel that surfaces active OpenSpec proposals: a
 ## Requirements
 
 ### Requirement: Sidebar panel lists active proposals
-When OpenCode runs at an OpenSpec root, the plugin SHALL render a sidebar panel led by a title line `▼ OpenSpec`, then — when the snapshot carries an unbound activity — one detached `Exploring...`/`Proposing...` row, then one two-line row per active proposal in snapshot order. Each row's first line shows the full name, `▸` only on the most-current row, wherever it appears; the second line the state label, then the bar with its `X/Y` count when the proposal has tasks. The host clips overflow.
+When OpenCode runs at an OpenSpec root, the plugin SHALL render a sidebar panel led by a title line — a non-bold triangle `▼` followed by the name `OpenSpec` in bold, both in the theme's base text color — then — when the snapshot carries an unbound activity — one detached `Exploring...`/`Proposing...` row, then one two-line row per active proposal in snapshot order. Each row's first line shows the full name, `▸` only on the most-current row, wherever it appears; the second line the state label, then the bar with its `X/Y` count when the proposal has tasks. The host clips overflow.
 
 #### Scenario: Rows match the snapshot
 - **WHEN** the snapshot contains N active proposals
@@ -25,6 +25,10 @@ When OpenCode runs at an OpenSpec root, the plugin SHALL render a sidebar panel 
 - **WHEN** the snapshot carries no unbound activity
 - **THEN** the panel renders only the title line and proposal rows
 
+#### Scenario: Title matches the other sidebar panels
+- **WHEN** the panel is expanded
+- **THEN** the title line renders `▼` non-bold and `OpenSpec` in bold, both in the theme's base text color
+
 ### Requirement: Progress bar
 Each row SHALL display the proposal's completed/total task progress as a bar with the `X/Y` count, colored with the theme's success base (opencode-quota's regular-status update color, read live so it follows theme switches), and not rendered when the proposal has no tasks.
 
@@ -41,7 +45,7 @@ Each row SHALL display the proposal's completed/total task progress as a bar wit
 - **THEN** its row renders no bar and no count
 
 ### Requirement: Collapsed detail line
-When the panel is collapsed, the plugin SHALL render the title line reading `▶ OpenSpec`; with active proposals, underneath it the most-current proposal's state label and name as a single line, e.g. `Ready to apply sidebar-panel-proposals-list`; with zero proposals and an unbound activity, a single line with the activity label (`Exploring...` or `Proposing...`); with nothing to show, the title line alone.
+When the panel is collapsed, the plugin SHALL render the title line — a non-bold triangle `▶` followed by the name `OpenSpec` in bold, both in the theme's base text color; with active proposals, underneath it the most-current proposal's state label and name as a single line, e.g. `Ready to apply sidebar-panel-proposals-list`; with zero proposals and an unbound activity, a single line with the activity label (`Exploring...` or `Proposing...`); with nothing to show, the title line alone.
 
 #### Scenario: Collapse with active proposals
 - **WHEN** the panel is collapsed and the newest proposal is `add-ci` in state Ready to apply
@@ -54,6 +58,10 @@ When the panel is collapsed, the plugin SHALL render the title line reading `▶
 #### Scenario: Collapse with no active proposals
 - **WHEN** the panel is collapsed and there are no active proposals and no unbound activity
 - **THEN** the panel renders the title line and no detail line
+
+#### Scenario: Collapsed title stays bold
+- **WHEN** the panel is collapsed
+- **THEN** the title line renders `▶` non-bold and `OpenSpec` in bold, both in the theme's base text color
 
 ### Requirement: Collapse toggle command
 The plugin SHALL register a palette command `OpenSpec: Toggle Sidebar` that toggles the panel between expanded and collapsed; clicking the panel's title line SHALL toggle as well (opencode-quota's affordance). The command SHALL have no keybind and no slash alias; the panel SHALL start expanded, and the collapse state SHALL live only for the current session.
