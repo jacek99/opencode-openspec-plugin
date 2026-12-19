@@ -63,6 +63,13 @@ When the panel is collapsed, the plugin SHALL render the title line — a non-bo
 - **WHEN** the panel is collapsed
 - **THEN** the title line renders `▶` non-bold and `OpenSpec` in bold, both in the theme's base text color
 
+### Requirement: Collapsed detail line colors
+When the panel is collapsed and the detail line shows the most-current proposal, the line SHALL follow the expanded rows' color hierarchy: the state label SHALL render in the theme's muted color (unchanged from the collapsed line's current label color) and the proposal name SHALL render in the theme's base text color — the same token the expanded rows use for the name line. The line stays a single line and never becomes a click target; the title line's colors are unaffected.
+
+#### Scenario: Collapsed name matches the expanded rows
+- **WHEN** the panel is collapsed and the newest proposal is shown on the detail line
+- **THEN** the state label renders in the theme's muted color and the proposal name renders in the theme's base text color, the same color the expanded rows render the name in
+
 ### Requirement: Collapse toggle command
 The plugin SHALL register a palette command `OpenSpec: Toggle Sidebar` that toggles the panel between expanded and collapsed; clicking the panel's title line SHALL toggle as well (opencode-quota's affordance). The command SHALL have no keybind and no slash alias; the panel SHALL start expanded, and the collapse state SHALL live only for the current session.
 

@@ -190,7 +190,9 @@ describe("PanelContent", () => {
     expect(fg(collapsed, "OpenSpec").equals(RGBA.fromHex(theme.text.base))).toBe(true)
     expect(attrsOf(collapsed, "OpenSpec")).toBe(createTextAttributes({ bold: true }))
     expect(attrsOf(collapsed, "▶")).toBe(createTextAttributes())
-    expect(fg(collapsed, "Ready to apply add-ci").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    expect(fg(collapsed, "Ready to apply").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    // The collapsed name reads base like the expanded rows; only the label stays muted.
+    expect(fg(collapsed, "add-ci").equals(RGBA.fromHex(theme.text.base))).toBe(true)
 
     // The no-tasks branch renders its own label span (no bar sibling) — the same ready-label token.
     const noTasks = await renderPanel(ok([view({ name: "add-ci", completedTasks: 0, totalTasks: 0 })]))

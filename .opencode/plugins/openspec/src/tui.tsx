@@ -189,7 +189,11 @@ export function PanelContent(
         {newest === undefined ? (
           activityRow(snapshot.activity, theme)
         ) : (
-          <text wrapMode="none" selectable={false} fg={theme.text.muted}>{`${stateLabel(newest.state)} ${newest.name}`}</text>
+          // The collapsed line keeps the expanded rows' colors: label muted, name base.
+          <text wrapMode="none" selectable={false}>
+            <span style={{ fg: theme.text.muted } as Partial<TextNodeOptions>}>{`${stateLabel(newest.state)} `}</span>
+            <span style={{ fg: theme.text.base } as Partial<TextNodeOptions>}>{newest.name}</span>
+          </text>
         )}
       </box>
     )
