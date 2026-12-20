@@ -61,6 +61,17 @@ describe("deriveState durable ladder", () => {
     expect(okViews(deriveState(fetchOk(four)))[0]!.state).toBe("ready-to-apply")
   })
 
+  test("a skipped artifact counts as satisfied for the planning gate", () => {
+    const skipSpecs = proposal({
+      name: "skip-specs-change",
+      taskStatus: "no-tasks",
+      completedTasks: 0,
+      totalTasks: 0,
+      artifacts: artifacts(["proposal", "done"], ["design", "done"], ["specs", "skipped"], ["tasks", "done"]),
+    })
+    expect(okViews(deriveState(fetchOk(skipSpecs)))[0]!.state).toBe("ready-to-apply")
+  })
+
   test("a pending or missing design document pins the change at drafting", () => {
     const pending = proposal({
       taskStatus: "no-tasks",

@@ -2,7 +2,7 @@ import { spawnCli } from "./cli.ts"
 import type { Exec } from "./cli.ts"
 
 export type TaskStatus = "no-tasks" | "in-progress" | "complete"
-export type ArtifactStatus = "done" | "ready" | "blocked"
+export type ArtifactStatus = "done" | "ready" | "blocked" | "skipped"
 
 export type Proposal = {
   name: string
@@ -27,7 +27,7 @@ type StatusEnvelope = {
 }
 
 const TASK_STATUSES: ReadonlySet<string> = new Set(["no-tasks", "in-progress", "complete"])
-const ARTIFACT_STATUSES: ReadonlySet<string> = new Set(["done", "ready", "blocked"])
+const ARTIFACT_STATUSES: ReadonlySet<string> = new Set(["done", "ready", "blocked", "skipped"])
 const isTaskStatus = (status: string): status is TaskStatus => TASK_STATUSES.has(status)
 const isArtifactStatus = (status: string): status is ArtifactStatus => ARTIFACT_STATUSES.has(status)
 
