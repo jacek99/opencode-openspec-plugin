@@ -12,13 +12,13 @@ const EMPTY_ROW = "No active proposals"
 const BAR_CELLS = 10
 export const FOOTER_MAX_WIDTH = 40
 
-/** What the store needs from the RPC client: one method, one event. Structural so the
+/** What the store needs from the RPC client: one method, two events. Structural so the
  * mocked-RPC tests can drive it without an OpenCode host. */
 type SnapshotRpc = {
   get: (input: unknown, options?: { location?: LocationRef }) => Promise<unknown>
   events: {
     on: (
-      name: "updated",
+      name: "updated" | "worktrunk-toast",
       handler: (event: { data: Record<string, unknown>; location?: LocationRef }) => void,
     ) => () => void
   }
@@ -29,14 +29,16 @@ type SnapshotRpc = {
  * RPC outputs arrive as unknown; Standard Schema validators (rpc.ts) plus isSnapshot guard the boundary. */
 export function createSnapshotStore(
   rpc: SnapshotRpc,
-  { retryMs = 2000, location }: { retryMs?: number; location?: LocationRef } = {},
+  { retryMs = 2000, location, onWorktrunkToast }: { retryMs?: number; location?: LocationRef; onWorktrunkToast?: (folder: string) => void } = {},
 ) {
   const [snapshot, setSnapshot] = createSignal<Snapshot | null>(null)
   let superseded = false
   let stopped = false
   let retry: ReturnType<typeof setTimeout> | undefined
-  const unsubscribe = rpc.events.on("updated", (event) => {
-    if (!event.location || !location || event.location.directory !== location.directory) return
+  const sameLocation = (event: { location?: LocationRef }) =>
+    !!event.location && !!location && event.location.directory === location.directory
+  const unsubscribeSnapshot = rpc.events.on("updated", (event) => {
+    if (!sameLocation(event)) return
     const value: unknown = event.data?.snapshot
     // Only a consumed event may kill the get path: a malformed one must leave the
     // in-flight get (and its retry) alive, or the panel could stay empty forever.
@@ -44,6 +46,13 @@ export function createSnapshotStore(
     superseded = true
     clearTimeout(retry)
     setSnapshot(value)
+  })
+  const unsubscribeToast = rpc.events.on("worktrunk-toast", (event) => {
+    // Location-scoped like `updated`: a creation in another project's directory must
+    // not toast here. The server emits only valid folder payloads (D7).
+    if (!sameLocation(event) || onWorktrunkToast === undefined) return
+    const folder = event.data?.folder
+    if (typeof folder === "string") onWorktrunkToast(folder)
   })
   const fetchOnce = () => {
     // Dispatch is project-scoped: without the location ref the daemon resolves the call
@@ -66,7 +75,8 @@ export function createSnapshotStore(
     unsubscribe: () => {
       stopped = true
       clearTimeout(retry)
-      unsubscribe()
+      unsubscribeSnapshot()
+      unsubscribeToast()
     },
   }
 }
@@ -166,10 +176,15 @@ export function PanelContent(
   if (snapshot.kind === "no-root") return null
   // Core's sidebar title idiom (mcp/todo/limit): the triangle stays non-bold, the name renders in
   // <b>, and the click sits on the row box — OpenTUI dispatches mouse events to boxes, not spans.
+  // Worktrunk integration shows as a muted italic title suffix (spec: worktrunk title marker)
+  // — both expanded and collapsed, zero extra rows.
   const title = (
     <box flexDirection="row" gap={1} onMouseDown={onToggle}>
       <text wrapMode="none" selectable={false} fg={theme.text.base}>{collapsed ? "▶" : "▼"}</text>
       <text wrapMode="none" selectable={false} fg={theme.text.base}><b>OpenSpec</b></text>
+      {snapshot.worktrunk === undefined ? null : (
+        <text wrapMode="none" selectable={false} fg={theme.text.muted}><i>(Worktrunk)</i></text>
+      )}
     </box>
   )
   if (snapshot.kind === "cli-unavailable") {
@@ -275,7 +290,11 @@ export default Plugin.define({
     // fresh mount.
     const [sidebarMounts, setSidebarMounts] = createSignal(0)
     const sidebarOnScreen = () => sidebarMounts() > 0
-    const store = createSnapshotStore(context.client.rpc(openspecRpc), { location: context.location })
+    const store = createSnapshotStore(context.client.rpc(openspecRpc), {
+    location: context.location,
+    onWorktrunkToast: (folder) =>
+      context.ui.toast.show({ message: `Creating worktree ${folder}`, duration: 3000 }),
+  })
     // The host (v2.5.1 packages/tui/src/plugin/render.tsx) mounts each claim's render
     // inside the slot's own subtree and disposes it with that subtree. We mirror
     // opencode-quota's live-proven shape: its SidebarPanel registers this identical
@@ -337,6 +356,17 @@ export default Plugin.define({
           palette: true,
           run: () => {
             setCollapsed(!collapsed())
+          },
+        },
+        // The worktrunk disable switch (D8): the server flips its persisted state and
+        // republishes the stamped snapshot, so the row reacts live. Dispatch is
+        // project-scoped like the snapshot `get` call.
+        {
+          id: "worktrunk.toggle",
+          title: "OpenSpec: Toggle Worktrunk Integration",
+          palette: true,
+          run: () => {
+            void context.client.rpc(openspecRpc).toggleWorktrunk({}, { location: context.location })
           },
         },
       ],

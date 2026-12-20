@@ -1,0 +1,301 @@
+// Worktrunk (wt) integration: branch naming and issue-id scanning (D5). Creation,
+// classification, and the toggle live in the later sections of this module; the host
+// contract they compile against is pinned in design.md's "Verified host contract".
+
+import { matchChangeArg } from "./skills.ts"
+import type { Exec } from "./cli.ts"
+
+/** A change name carrying fix/bug/hotfix keywords gets `bug/`, everything else `feature/`
+ * (D5). Token boundaries keep `budget` out while `fix-sidebar`, `fixed-crash` and
+ * `hotfix-login` count. */
+const BUG_KEYWORDS = /(?:^|[-_])(?:fix|bug|hotfix)(?:ed|es|ing)?(?:[-_]|$)/
+
+/** The branch for a change's worktree: `<type>/<issue>-<name>` with an issue id,
+ * `<type>/<name>` without (D5). */
+export function branchFor(changeName: string, issueId?: string): string {
+  const type = BUG_KEYWORDS.test(changeName.toLowerCase()) ? "bug" : "feature"
+  return issueId === undefined ? `${type}/${changeName}` : `${type}/${issueId}-${changeName}`
+}
+
+/** JIRA-style `ABC-123` (uppercase prefix, digits) or GitHub-style `#123`; the first
+ * match in text order wins. Known accepted noise (design Risks): `GLM-5.3` yields
+ * `GLM-5`, and a `#53` mention of an unrelated issue reads as an issue id. */
+const ISSUE_ID = /\b[A-Z][A-Z0-9]+-\d+\b|#\d+/g
+
+/** The first issue id across the session's message texts, in message order, or undefined
+ * when none appears (D5). */
+export function scanIssueId(texts: readonly string[]): string | undefined {
+  for (const text of texts) {
+    const id = text.match(ISSUE_ID)?.[0]
+    if (id !== undefined) return id
+  }
+  return undefined
+}
+
+/** The three integration tiers (D2): tier 1 = worktrunk registered with the host, tier 2
+ * = wt CLI on PATH without the registration, tier 3 = inactive. */
+export type Tier = "tier-1" | "tier-2" | "tier-3"
+
+/** What classification reads, injected so tests drive it without a host (D2): the
+ * `strategy` values of the host's worktree inventory entries, the ids of the loaded
+ * plugins, and whether `wt` is on PATH. */
+export type ClassifyDeps = {
+  readonly worktreeStrategies: readonly (string | undefined)[]
+  readonly pluginIds: readonly (string | undefined)[]
+  readonly wtOnPath: boolean
+}
+
+/** Strategy tag and plugin id match case-insensitively (design Risks hedge). The
+ * plugin-id route covers a fresh worktrunk-plugin install whose inventory has no
+ * strategy-tagged entry yet. */
+export function classify({ worktreeStrategies, pluginIds, wtOnPath }: ClassifyDeps): Tier {
+  const byStrategy = worktreeStrategies.some((strategy) => strategy?.toLowerCase() === "worktrunk")
+  const byPlugin = pluginIds.some((id) => id?.toLowerCase().includes("worktrunk"))
+  if (byStrategy || byPlugin) return "tier-1"
+  return wtOnPath ? "tier-2" : "tier-3"
+}
+
+// ---------------------------------------------------------------------------
+// Creation pipeline (D4, D6, D9)
+
+/** Everything the creation flow touches, injected (poller precedent): the module stays
+ * Effect-free and tests drive it with fakes. `directory` is the project directory the
+ * wt spawn is pinned to; `projectCanonical` is the canonical main checkout (D6). */
+export type CreateDeps = {
+  readonly projectID: string
+  readonly projectCanonical: string
+  readonly directory: string
+  readonly sessionDirectory: (sessionID: string) => Promise<string>
+  readonly sessionMessages: (sessionID: string) => Promise<readonly string[]>
+  readonly sessionMove: (input: { sessionID: string; directory: string }) => Promise<unknown>
+  readonly worktreeCreate: (input: { projectID: string; name: string }) => Promise<{ directory: string }>
+  readonly worktreeRefresh: (input: { projectID: string }) => Promise<void>
+  readonly wtExec: Exec
+  readonly logWarning: (message: string, error: unknown) => void
+  readonly emitToast: (folder: string) => void
+}
+
+/** Tier 1: create through the host worktree API — it routes through the registered
+ * worktrunk strategy (`name` becomes the new branch, the strategy picks the directory). */
+export async function createTier1(deps: CreateDeps, branch: string): Promise<{ directory: string }> {
+  return deps.worktreeCreate({ projectID: deps.projectID, name: branch })
+}
+
+/** wt's switch arguments (D4): `--no-cd` keeps wt from changing our process directory,
+ * `-y` skips approval prompts, `--format json` prints one structured result to stdout. */
+const WT_ARGS = ["switch", "--create", "--no-cd", "-y", "--format", "json"] as const
+
+/** Tier 2: spawn wt directly; its stdout parses even on a nonzero exit (worktrunk docs),
+ * then `worktree.refresh` records the out-of-band worktree in the host inventory. */
+export async function createTier2(deps: CreateDeps, branch: string): Promise<{ directory: string }> {
+  const out = await deps.wtExec([...WT_ARGS, branch], { cwd: deps.directory })
+  const directory = parseWtDirectory(out.stdout)
+  if (directory === undefined) {
+    throw new Error(`wt produced no worktree directory (exit ${out.exitCode})`)
+  }
+  await deps.worktreeRefresh({ projectID: deps.projectID })
+  return { directory }
+}
+
+/** Defensively pull a worktree path out of wt's JSON output: known directory-ish keys,
+ * one nested level, arrays unwrapped; anything else abandons (design Risks: shape drift). */
+export function parseWtDirectory(stdout: string): string | undefined {
+  try {
+    return findDirectory(JSON.parse(stdout))
+  } catch {
+    return undefined
+  }
+}
+
+const DIRECTORY_KEYS = ["directory", "dir", "path", "worktree"] as const
+
+function findDirectory(value: unknown): string | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findDirectory(item)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  if (typeof value !== "object" || value === null) return undefined
+  const record = value as Record<string, unknown>
+  for (const key of DIRECTORY_KEYS) {
+    const entry = record[key]
+    if (typeof entry === "string" && entry.includes("/")) return entry
+    if (typeof entry === "object" && entry !== null) {
+      const nested = findDirectory(entry)
+      if (nested !== undefined) return nested
+    }
+  }
+  return undefined
+}
+
+/** The worktree's folder name for the toast: the last path segment. */
+export function folderName(directory: string): string {
+  return directory.split("/").filter(Boolean).pop() ?? directory
+}
+
+/** D6's skip test, two guards: (1) create only for sessions at or under the canonical
+ * main checkout — sibling worktrees and foreign checkouts skip; (2) a session at or
+ * under a listed worktree entry other than the root skips too — worktree layouts that
+ * live inside the repo (the inventory cannot name the root, so the canonical path is
+ * the root's identity). */
+export function underCanonical(directory: string, canonical: string): boolean {
+  const root = canonical.replace(/\/+$/, "")
+  return directory === root || directory.startsWith(`${root}/`)
+}
+
+function insideForeignEntry(directory: string, entries: readonly WorktreeEntry[], root: string): boolean {
+  return entries.some((entry) => entry.directory !== root && underCanonical(directory, entry.directory))
+}
+
+/** What the service factory adds for classification and persistence (D2, D8): re-readable
+ * host inputs, the cache window (`reclassifyMs: 0` re-checks on every call — tests, strict
+ * wiring), and the toggle's storage: the raw stored string (or undefined) and a setter. */
+export type WorktrunkTriggerDeps = CreateDeps & {
+  readonly worktreeList: () => Promise<readonly WorktreeEntry[]>
+  readonly pluginIds: () => Promise<readonly (string | undefined)[]>
+  readonly wtOnPath: () => boolean
+  readonly storageGet: (key: string) => Promise<string | undefined>
+  readonly storageSet: (key: string, value: string) => Promise<void>
+  readonly reclassifyMs?: number
+}
+
+/** A host inventory entry, pinned by task 1.1 (`Worktree.List`). */
+export type WorktreeEntry = { directory: string; strategy?: string }
+
+/** The worktrunk service (D1, D2, D8): the session-binder trigger, the snapshot stamper,
+ * the persisted toggle, and eager priming. Async work runs detached — every failure path
+ * logs and degrades, never rejects (D9). */
+export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
+  trigger: (sessionID: string, command: string) => void
+  stamp: <T extends object>(snapshot: T) => Promise<T>
+  toggle: () => Promise<boolean>
+  prime: () => Promise<void>
+} {
+  let tier: Tier = "tier-3"
+  let entries: readonly WorktreeEntry[] = []
+  let classifiedAt = 0
+  let degraded = false
+  let enabled = true
+  // The toggle key mirrors the marks pattern: one directory-scoped blob (D8).
+  const toggleKey = `worktrunk:${deps.directory}`
+  let seeded: Promise<void> | undefined
+
+  const reclassify = async (): Promise<Tier> => {
+    if (degraded) return "tier-3"
+    const now = Date.now()
+    if (now - classifiedAt < (deps.reclassifyMs ?? 5000)) return tier
+    try {
+      entries = await deps.worktreeList()
+      tier = classify({
+        worktreeStrategies: entries.map((entry) => entry.strategy),
+        pluginIds: await deps.pluginIds(),
+        wtOnPath: deps.wtOnPath(),
+      })
+      classifiedAt = now
+    } catch (error) {
+      deps.logWarning("OpenSpec worktrunk classification failed", error)
+      return "tier-3"
+    }
+    return tier
+  }
+
+  // Read the persisted toggle once; missing or unreadable keeps the default enabled (D8).
+  const seed = (): Promise<void> => {
+    seeded ??= deps
+      .storageGet(toggleKey)
+      .then((raw) => {
+        if (raw === undefined) return
+        const parsed: unknown = JSON.parse(raw)
+        if (typeof parsed === "object" && parsed !== null && typeof (parsed as { enabled?: unknown }).enabled === "boolean") {
+          enabled = (parsed as { enabled: boolean }).enabled
+        }
+      })
+      .catch((error) => deps.logWarning("OpenSpec worktrunk toggle seed failed", error))
+    return seeded
+  }
+
+  /** Stamp the poller's snapshot with the current integration state: the field appears
+   * only while the integration is active and enabled, and a stale field is stripped
+   * (D3) — the TUI never needs to tell tier 3 from toggle-off. */
+  const stamp = async <T extends object>(snapshot: T): Promise<T> => {
+    await seed()
+    const current = await reclassify()
+    if (degraded || !enabled || current === "tier-3") {
+      if (!("worktrunk" in snapshot)) return snapshot
+      const { worktrunk: _drop, ...rest } = snapshot
+      return rest as T
+    }
+    return { ...snapshot, worktrunk: current } as T
+  }
+
+  /** Flip the persisted toggle and report the new state; a failed save logs and keeps
+   * running on the in-memory value (D8). */
+  const toggle = async (): Promise<boolean> => {
+    enabled = !enabled
+    try {
+      await deps.storageSet(toggleKey, JSON.stringify({ enabled }))
+    } catch (error) {
+      deps.logWarning("OpenSpec worktrunk toggle save failed", error)
+    }
+    return enabled
+  }
+
+  /** Eager setup: read the persisted toggle and classify once so the row can appear
+   * before any trigger (D2). */
+  const prime = async (): Promise<void> => {
+    await seed()
+    await reclassify()
+  }
+
+  const start = async (sessionID: string, changeName: string): Promise<void> => {
+    const current = await reclassify()
+    if (current === "tier-3") return
+    let sessionDir: string
+    try {
+      sessionDir = await deps.sessionDirectory(sessionID)
+    } catch (error) {
+      deps.logWarning("OpenSpec worktrunk session lookup failed", error)
+      return
+    }
+    // A session inside a linked worktree (or outside the project) is skipped: no second
+    // worktree, no move, row stays (D6).
+    const root = deps.projectCanonical.replace(/\/+$/, "")
+    if (!underCanonical(sessionDir, deps.projectCanonical)) return
+    if (insideForeignEntry(sessionDir, entries, root)) return
+    let texts: readonly string[] = []
+    try {
+      texts = await deps.sessionMessages(sessionID)
+    } catch (error) {
+      deps.logWarning("OpenSpec worktrunk message scan failed", error)
+    }
+    const branch = branchFor(changeName, scanIssueId(texts))
+    try {
+      const { directory } = current === "tier-1"
+        ? await createTier1(deps, branch)
+        : await createTier2(deps, branch)
+      deps.emitToast(folderName(directory))
+      await deps.sessionMove({ sessionID, directory })
+    } catch (error) {
+      // D9: one creation failure degrades the integration for the project — row hidden,
+      // no worktree, nothing surfaced to the user.
+      degraded = true
+      deps.logWarning("OpenSpec worktrunk creation failed", error)
+    }
+  }
+
+  return {
+    trigger: (sessionID: string, command: string): void => {
+      const change = matchChangeArg(command)
+      if (change === undefined || !change.created) return
+      void start(sessionID, change.name)
+    },
+    stamp,
+    toggle,
+    prime,
+  }
+}
+
+/** The service shape the factory returns — index.ts closes over it across yields. */
+export type WorktrunkService = ReturnType<typeof createWorktrunkTrigger>

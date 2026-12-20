@@ -15,6 +15,18 @@ const snapshotSchema: StandardSchemaV1<unknown, Snapshot> = {
   },
 }
 
+/** Passthrough validator for the toggle's output: carries the new enabled state (D8). */
+const enabledSchema: StandardSchemaV1<unknown, { enabled: boolean }> = {
+  "~standard": {
+    version: 1,
+    vendor: "openspec",
+    validate: (value: unknown) =>
+      typeof (value as { enabled?: unknown } | null)?.enabled === "boolean"
+        ? { value: value as { enabled: boolean } }
+        : { issues: [{ message: "invalid worktrunk toggle output" }] },
+  },
+}
+
 export const openspecRpc = Rpc.define({
   id: "openspec",
   methods: {
@@ -22,6 +34,12 @@ export const openspecRpc = Rpc.define({
     get: {
       input: {},
       output: snapshotSchema,
+    },
+    // Flips the persisted worktrunk toggle server-side (D8): no input, the passthrough
+    // validator carries the new state back to the command's caller.
+    toggleWorktrunk: {
+      input: {},
+      output: enabledSchema,
     },
   },
   events: {
@@ -36,6 +54,21 @@ export const openspecRpc = Rpc.define({
             return isSnapshot(snapshot)
               ? { value: value as Record<string, unknown> }
               : { issues: [{ message: "invalid openspec snapshot event" }] }
+          },
+        },
+      },
+    },
+    // Emitted when a worktree creation starts, one field: the folder name (D7).
+    "worktrunk-toast": {
+      schema: {
+        "~standard": {
+          version: 1,
+          vendor: "openspec",
+          validate: (value: unknown) => {
+            const folder = (value as { folder?: unknown } | null)?.folder
+            return typeof folder === "string"
+              ? { value: value as Record<string, unknown> }
+              : { issues: [{ message: "invalid worktrunk toast event" }] }
           },
         },
       },
