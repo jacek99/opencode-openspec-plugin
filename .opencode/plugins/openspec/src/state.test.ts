@@ -207,6 +207,14 @@ describe("isSnapshot", () => {
     expect(isSnapshot({ kind: "cli-unavailable" })).toBe(true)
   })
 
+  test("accepts every snapshot variant with or without a worktrunk tier, rejects tier-3", () => {
+    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-1" })).toBe(true)
+    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-2" })).toBe(true)
+    expect(isSnapshot({ kind: "no-root", worktrunk: "tier-1" })).toBe(true)
+    expect(isSnapshot({ kind: "cli-unavailable", worktrunk: "tier-2" })).toBe(true)
+    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-3" })).toBe(false)
+  })
+
   test("rejects malformed kinds, proposals, and activity values", () => {
     expect(isSnapshot(null)).toBe(false)
     expect(isSnapshot({ kind: "ok" })).toBe(false)

@@ -3,11 +3,13 @@ import { Effect } from "effect"
 import { createPromptHandler, createSessionBinder } from "./skills.ts"
 import { createToolEventHandler } from "./archive.ts"
 import type { ToolEvent } from "./archive.ts"
-import { cliLogLine, initCli } from "./cli.ts"
+import { cliLogLine, initCli, spawnWt } from "./cli.ts"
 import { startPoller } from "./poller.ts"
 import type { PollerHandle } from "./poller.ts"
 import { openspecRunner } from "./runner.ts"
 import { openspecRpc } from "./rpc.ts"
+import { createWorktrunkTrigger, type WorktrunkService } from "./worktrunk.ts"
+import type { RpcRegistration } from "@opencode/plugin/effect/rpc"
 
 // Transport: Standard Schema validators in rpc.ts (host JSON-schema conversion drops fields).
 
@@ -25,13 +27,25 @@ export default Plugin.define({
       // (orDie bridges register's unknown error channel to the plugin's never) — without it the
       // poller would publish nowhere.
       let poller: PollerHandle
-      const registration = yield* Effect.orDie(
+      let worktrunk: WorktrunkService
+      let registration: RpcRegistration<typeof openspecRpc>
+      registration = yield* Effect.orDie(
         ctx.rpc.register(openspecRpc, {
           get: () =>
             Effect.gen(function* () {
               // A get before the first fetch resolves still yields a real snapshot, never a placeholder.
               yield* Effect.promise(() => poller.ready)
-              return poller.snapshot()
+              return yield* Effect.promise(() => worktrunk.stamp(poller.snapshot()))
+            }),
+          // The toggle flips server-side (D8); the freshly stamped snapshot republishes at
+          // once so every panel's row reacts live.
+          toggleWorktrunk: () =>
+            Effect.gen(function* () {
+              const enabled = yield* Effect.promise(() => worktrunk.toggle())
+              yield* Effect.promise(() => poller.ready)
+              const snapshot = yield* Effect.promise(() => worktrunk.stamp(poller.snapshot()))
+              yield* Effect.orDie(registration.events.emit("updated", { snapshot }))
+              return { enabled }
             }),
         }),
       )
@@ -58,7 +72,11 @@ export default Plugin.define({
             ),
           ),
         // Bridge from the Effect-free poller into the host's RPC stream; fires once per actual change.
-        onSnapshot: (snapshot) => void Effect.runFork(registration.events.emit("updated", { snapshot })),
+        // Stamping is async (toggle seed + reclassify), so the emit follows its resolution.
+        onSnapshot: (snapshot) =>
+          void worktrunk
+            .stamp(snapshot)
+            .then((stamped) => void Effect.runFork(registration.events.emit("updated", { snapshot: stamped }))),
       })
 
       // Agent shell tool calls are the archive and bind signal: execute.before marks optimistically,
@@ -70,13 +88,61 @@ export default Plugin.define({
         Effect.runPromise(
           ctx.session.get({ sessionID: sessionID as Parameters<typeof ctx.session.get>[0]["sessionID"] }),
         ).then((session) => session.location.directory)
+      // The binder is built once; the trigger rides beside it (D1).
+      const bindShellCommand = createSessionBinder({ bind: poller.bindSession, markSkill: poller.markSkill })
+      const sessionMessages = (sessionID: string) =>
+        Effect.runPromise(
+          ctx.session.context({ sessionID: sessionID as Parameters<typeof ctx.session.context>[0]["sessionID"] }),
+        ).then((messages) =>
+          messages
+            .filter((message) => message.type === "user" || message.type === "assistant")
+            .map((message) => JSON.stringify(message)),
+        )
+
+      // The worktrunk service (D1, D2): adapters bridge the Effect ctx into the module's
+      // promise-based deps; classification, creation, and the toggle stay Effect-free.
+      worktrunk = createWorktrunkTrigger({
+        projectID: ctx.location.project.id,
+        projectCanonical: ctx.location.project.canonical,
+        directory: ctx.location.directory,
+        sessionDirectory,
+        sessionMessages,
+        sessionMove: (input) =>
+          Effect.runPromise(
+            ctx.session.move({
+              sessionID: input.sessionID as Parameters<typeof ctx.session.move>[0]["sessionID"],
+              directory: input.directory as typeof ctx.location.directory,
+            }),
+          ),
+        worktreeCreate: (input) =>
+        Effect.runPromise(ctx.worktree.create({ projectID: input.projectID as typeof ctx.location.project.id, name: input.name })),
+        worktreeRefresh: (input) =>
+          Effect.runPromise(
+            ctx.worktree.refresh({ projectID: input.projectID as typeof ctx.location.project.id }),
+          ),
+        wtExec: spawnWt,
+        logWarning: (message, error) => void Effect.runFork(Effect.logWarning(message, error)),
+        emitToast: (folder) => void Effect.runFork(registration.events.emit("worktrunk-toast", { folder })),
+        worktreeList: () => Effect.runPromise(ctx.worktree.list({ projectID: ctx.location.project.id })),
+        pluginIds: () =>
+          Effect.runPromise(ctx.plugin.list({})).then((loaded) => loaded.data.map((plugin) => plugin.id)),
+        wtOnPath: () => Bun.which("wt") !== undefined,
+        storageGet: (key) =>
+          Effect.runPromise(ctx.storage.get(key)).then((value) => (typeof value === "string" ? value : undefined)),
+        storageSet: (key, value) => Effect.runPromise(ctx.storage.set(key, value)).then(() => undefined),
+      })
       const onToolEvent = createToolEventHandler({
         directory: ctx.location.directory,
         sessionDirectory,
         // The same shell commands also bind a marked session to the change its openspec
         // commands name; bindSession binds an unbound mark and rebinds on a differing name.
         // A `new change` command promotes the mark to proposing first — CLI capture is proposing.
-        onShellCommand: createSessionBinder({ bind: poller.bindSession, markSkill: poller.markSkill }),
+        // The worktrunk trigger rides the same hook (D1): a name-creating `new change`
+        // command starts the worktree flow next to the binder.
+        onShellCommand: (sessionID, command) => {
+          bindShellCommand(sessionID, command)
+          worktrunk.trigger(sessionID, command)
+        },
         markArchive: poller.markArchive,
         endArchive: poller.endArchive,
         onError: (error) => void Effect.runFork(Effect.logWarning("OpenSpec archive observer failed", error)),
@@ -103,6 +169,9 @@ export default Plugin.define({
       yield* ctx.session.hook("experimental.idle", (event) =>
         Effect.sync(() => poller.sessionIdle(event.sessionID)))
 
+      // Eager prime: the persisted toggle and first classification run at setup, so the
+      // row can appear before any trigger (D2).
+      yield* Effect.promise(() => worktrunk.prime())
       yield* Effect.addFinalizer(() => Effect.sync(() => poller.stop()))
     }),
 })

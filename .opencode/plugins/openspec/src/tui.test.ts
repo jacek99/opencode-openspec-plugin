@@ -43,8 +43,14 @@ describe("createSnapshotStore", () => {
       emit: (snapshot: Snapshot, location?: LocationRef) => {
         for (const handler of handlers) handler({ data: { snapshot }, location })
       },
+      emitToast: (folder: string, location?: LocationRef) => {
+        for (const handler of handlers) handler({ data: { folder }, location })
+      },
       events: {
-        on: (_name: "updated", handler: (event: { data: Record<string, unknown>; location?: LocationRef }) => void) => {
+        on: (
+          _name: "updated" | "worktrunk-toast",
+          handler: (event: { data: Record<string, unknown>; location?: LocationRef }) => void,
+        ) => {
           handlers.push(handler)
           return () => {
             handlers.splice(handlers.indexOf(handler), 1)
@@ -61,6 +67,29 @@ describe("createSnapshotStore", () => {
     rpc.resolveGet(okSnapshot("older"))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(store.snapshot()).toEqual(okSnapshot("newer"))
+  })
+  describe("worktrunk toast", () => {
+    test("a toast event on the store's own location reaches the callback", () => {
+      const rpc = fakeRpc()
+      const folders: string[] = []
+      createSnapshotStore(rpc, { location: ownLocation, onWorktrunkToast: (folder) => folders.push(folder) })
+      rpc.emitToast("x-1", ownLocation)
+      expect(folders).toEqual(["x-1"])
+    })
+    test("a toast event from another directory is ignored", () => {
+      const rpc = fakeRpc()
+      const folders: string[] = []
+      createSnapshotStore(rpc, { location: ownLocation, onWorktrunkToast: (folder) => folders.push(folder) })
+      rpc.emitToast("foreign", foreignLocation)
+      expect(folders).toEqual([])
+    })
+    test("a toast event without a folder payload is ignored", () => {
+      const rpc = fakeRpc()
+      const folders: string[] = []
+      createSnapshotStore(rpc, { location: ownLocation, onWorktrunkToast: (folder) => folders.push(folder) })
+      rpc.emit(okSnapshot("unrelated"), ownLocation)
+      expect(folders).toEqual([])
+    })
   })
   test("an event from the store's own directory is applied", () => {
     const rpc = fakeRpc()

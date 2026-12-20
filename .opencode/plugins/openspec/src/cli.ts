@@ -8,6 +8,14 @@ export const spawnCli: Exec = async (args, options) => {
   return { stdout, exitCode }
 }
 
+/** Same shape as spawnCli for the worktrunk CLI (D4): pinned cwd, piped stdout, exit code. */
+export const spawnWt: Exec = async (args, options) => {
+  const proc = Bun.spawn(["wt", ...args], { stdout: "pipe", stderr: "ignore", cwd: options?.cwd })
+  const stdout = await new Response(proc.stdout).text()
+  const exitCode = await proc.exited
+  return { stdout, exitCode }
+}
+
 export type CliStatus = { kind: "ok"; version: string } | { kind: "cli-unavailable" }
 
 // Supported range >= 1.11.0 < 3: 1.11.0 added `status --all`, 2.x is current.

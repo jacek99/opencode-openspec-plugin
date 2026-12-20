@@ -258,6 +258,40 @@ describe("PanelContent", () => {
   })
 })
 
+describe("worktrunk title marker", () => {
+  const withTier = (snapshot: Snapshot): Snapshot => ({ ...snapshot, worktrunk: "tier-2" })
+
+  test("present: suffix next to the title, expanded", async () => {
+    const t = await renderPanel(withTier(ok([view({ name: "add-ci", mostCurrent: true })])))
+    const visible = lines(t.captureCharFrame())
+    expect(visible[0]).toContain("▼ OpenSpec")
+    expect(visible[0]).toContain("(Worktrunk)")
+  })
+
+  test("present: suffix on the collapsed title too", async () => {
+    const t = await renderPanel(withTier(ok([view({ name: "add-ci", mostCurrent: true })])), true)
+    expect(lines(t.captureCharFrame())[0]).toContain("▶ OpenSpec (Worktrunk)")
+  })
+
+  test("suffix renders muted italic after the bold name", async () => {
+    const t = await renderPanel(withTier(ok([view({ name: "add-ci", mostCurrent: true })])))
+    const spans = t.captureSpans().lines.flatMap((line) => line.spans)
+    const marker = spans.find((s) => s.text.includes("(Worktrunk)"))
+    const name = spans.find((s) => s.text === "OpenSpec")
+    expect(marker?.fg?.equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    expect((marker?.attributes ?? 0) & createTextAttributes({ italic: true })).toBe(createTextAttributes({ italic: true }))
+    expect((name?.attributes ?? 0) & createTextAttributes({ bold: true })).toBe(createTextAttributes({ bold: true }))
+    expect(spans.indexOf(marker!)).toBeGreaterThan(spans.indexOf(name!))
+  })
+
+  test("absent: plain title in expanded and collapsed", async () => {
+    const expanded = await renderPanel(ok([view({ name: "add-ci", mostCurrent: true })]))
+    expect(expanded.captureCharFrame()).not.toContain("(Worktrunk)")
+    const collapsed = await renderPanel(ok([view({ name: "add-ci", mostCurrent: true })]), true)
+    expect(collapsed.captureCharFrame()).not.toContain("(Worktrunk)")
+  })
+})
+
 describe("ready-label launcher", () => {
   test("ready labels read success-colored and launch; every other label stays muted and inert", async () => {
     const launched: Array<[ReadyAction["verb"], string]> = []
@@ -471,10 +505,15 @@ describe("Plugin setup", () => {
     }) | undefined
     let removeSlotCalls = 0
     let unsubCalls = 0
+    const toggleCalls: unknown[] = []
     const context = {
       client: {
         rpc: () => ({
           get: () => Promise.resolve(ok([view({ name: "add-ci", mostCurrent: true })])),
+          toggleWorktrunk: (input: unknown) => {
+            toggleCalls.push(input)
+            return Promise.resolve({ enabled: true })
+          },
           events: { on: () => () => { unsubCalls++ } },
         }),
       },
@@ -493,9 +532,13 @@ describe("Plugin setup", () => {
     expect(slotClaims.map((claim) => claim.append)).toEqual(["sidebar.content", "prompt.footer"])
     const layer = layerFactory!()
     expect(layer.mode).toBe("global")
-    expect(layer.commands.map((command) => command.id)).toEqual(["openspec.toggle-sidebar"])
+    expect(layer.commands.map((command) => command.id)).toEqual(["openspec.toggle-sidebar", "worktrunk.toggle"])
     expect(layer.commands[0].title).toBe("OpenSpec: Toggle Sidebar")
     expect(layer.commands[0].palette).toBe(true)
+    expect(layer.commands[1].title).toBe("OpenSpec: Toggle Worktrunk Integration")
+    expect(layer.commands[1].palette).toBe(true)
+    await layer.commands[1].run()
+    expect(toggleCalls).toEqual([{}])
 
     // One frame carrying both surfaces: the two slots share one store and one collapse
     // signal. (OpenTUI's global timeline engine serves one test renderer at a time, so
@@ -532,7 +575,7 @@ describe("Plugin setup", () => {
 
     await cleanup?.()
     expect(removeSlotCalls).toBe(2)
-    expect(unsubCalls).toBe(1)
+    expect(unsubCalls).toBe(2)
   })
 
   test("foreign events leave both slots unchanged; own events re-render them", async () => {
@@ -547,8 +590,9 @@ describe("Plugin setup", () => {
         rpc: () => ({
           get: () => Promise.resolve(ok([view({ name: "own", mostCurrent: true })])),
           events: {
-            on: (_name: "updated", handler: UpdatedHandler) => {
-              publish = handler
+            on: (_name: "updated" | "worktrunk-toast", handler: UpdatedHandler) => {
+              // Route by event name: only `updated` feeds the snapshot assertions here.
+              if (_name === "updated") publish = handler
               return () => {}
             },
           },

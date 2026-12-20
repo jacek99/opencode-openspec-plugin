@@ -1,5 +1,10 @@
 import type { FetchResult, Proposal } from "./runner.ts"
 import type { Phase } from "./skills.ts"
+import type { Tier } from "./worktrunk.ts"
+
+/** The integration states the sidebar row can carry: tier 3 and toggle-off are
+ * indistinguishable to the TUI — the field is simply absent (D3). */
+export type WorktrunkTier = Exclude<Tier, "tier-3">
 
 // exploring appears only as a bound mark's row state; the durable ladder never yields it.
 export type ProposalState =
@@ -35,9 +40,9 @@ export type ProposalView = {
 }
 
 export type Snapshot =
-  | { kind: "ok"; proposals: ProposalView[]; activity?: ActivityPhase }
-  | { kind: "no-root" }
-  | { kind: "cli-unavailable" }
+  | { kind: "ok"; proposals: ProposalView[]; activity?: ActivityPhase; worktrunk?: WorktrunkTier }
+  | { kind: "no-root"; worktrunk?: WorktrunkTier }
+  | { kind: "cli-unavailable"; worktrunk?: WorktrunkTier }
 
 /** Runtime shape check at the RPC trust boundary, shared by the schema validators (rpc.ts)
  * and the TUI store: a malformed value must never reach `snapshot.proposals.length`.
@@ -48,7 +53,9 @@ export function isSnapshot(value: unknown): value is Snapshot {
   if (kind === "no-root" || kind === "cli-unavailable") return true
   if (kind !== "ok" || !Array.isArray((value as { proposals?: unknown }).proposals)) return false
   const activity = (value as { activity?: unknown }).activity
-  return activity === undefined || activity === "exploring" || activity === "proposing"
+  if (activity !== undefined && activity !== "exploring" && activity !== "proposing") return false
+  const worktrunk = (value as { worktrunk?: unknown }).worktrunk
+  return worktrunk === undefined || worktrunk === "tier-1" || worktrunk === "tier-2"
 }
 
 // All four planning documents gate the authoring rungs; a change without them drafts.
