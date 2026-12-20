@@ -150,7 +150,7 @@ An archiving mark SHALL persist until its owning `openspec archive` command ends
 - **THEN** the mark remains and no immediate fetch is triggered
 
 ### Requirement: Skill-driven state ladder
-Each proposal SHALL be assigned exactly one state. The newest live mark bound to it wins — `archiving`, `verifying`, or `applying` (reading `ready-for-verification` when tasks complete) — except a planning mark (`exploring`/`proposing`), which wins only over `drafting`; at `ready-to-apply` or beyond the durable state wins. Otherwise the durable ladder: `ready-to-archive` when tasks are complete; `ready-to-apply` when tasks are in progress or all four planning artifacts are done; `drafting`.
+Each proposal SHALL be assigned exactly one state. The newest live mark bound to it wins — `archiving`, `verifying`, or `applying` (reading `ready-for-verification` when tasks complete) — except a planning mark (`exploring`/`proposing`), which wins only over `drafting`; at `ready-to-apply` or beyond the durable state wins. Otherwise the durable ladder: `ready-to-archive` when tasks are complete; `ready-to-apply` when tasks are in progress or all four planning artifacts are done or skipped; `drafting`.
 
 #### Scenario: Completed tasks rest at ready-to-archive
 - **WHEN** a proposal's tasks are complete and no live mark is bound to it
@@ -165,12 +165,16 @@ Each proposal SHALL be assigned exactly one state. The newest live mark bound to
 - **THEN** its state is `ready-to-apply`
 
 #### Scenario: Missing design pins drafting
-- **WHEN** a proposal has no task checkboxes and its design artifact is not done
+- **WHEN** a proposal has no task checkboxes and its design artifact is neither done nor skipped
 - **THEN** its state is `drafting` even when its proposal, specs, and tasks artifacts are done
 
 #### Scenario: Partially ready artifacts
-- **WHEN** a proposal has no task checkboxes and any of its four artifacts is not done
+- **WHEN** a proposal has no task checkboxes and any of its four artifacts is neither done nor skipped
 - **THEN** its state is `drafting`
+
+#### Scenario: A skipped artifact counts as satisfied
+- **WHEN** a proposal has no task checkboxes and its proposal, design, and tasks artifacts are done while its specs artifact is skipped
+- **THEN** its state is `ready-to-apply`
 
 #### Scenario: Newest archive mark wins
 - **WHEN** an archive command mark is the newest live mark bound to a proposal

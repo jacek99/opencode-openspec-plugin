@@ -61,8 +61,10 @@ export function isSnapshot(value: unknown): value is Snapshot {
 // All four planning documents gate the authoring rungs; a change without them drafts.
 const CORE_ARTIFACTS: readonly string[] = ["proposal", "design", "specs", "tasks"]
 
-const coreArtifactsDone = (proposal: Proposal): boolean =>
-  CORE_ARTIFACTS.every((id) => proposal.artifacts.some((artifact) => artifact.id === id && artifact.status === "done"))
+// `skipped` (skip_specs) is the CLI's "intentionally absent" — a satisfied state, not an error.
+const coreArtifactsSatisfied = (proposal: Proposal): boolean =>
+  CORE_ARTIFACTS.every((id) =>
+    proposal.artifacts.some((artifact) => artifact.id === id && (artifact.status === "done" || artifact.status === "skipped")))
 
 // The durable ladder reads files alone; it survives restarts because marks are memory-only.
 const durableState = (proposal: Proposal): ProposalState => {
@@ -72,7 +74,7 @@ const durableState = (proposal: Proposal): ProposalState => {
     case "in-progress":
       return "ready-to-apply"
     case "no-tasks":
-      return coreArtifactsDone(proposal) ? "ready-to-apply" : "drafting"
+      return coreArtifactsSatisfied(proposal) ? "ready-to-apply" : "drafting"
   }
 }
 

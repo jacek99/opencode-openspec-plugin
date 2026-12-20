@@ -182,6 +182,42 @@ describe("openspecRunner", () => {
     expect(await openspecRunner({ exec: stubCli(LIST_TWO, badArtifact) })).toEqual({ kind: "cli-unavailable" })
   })
 
+  test("a skip_specs change's skipped artifact parses and is carried as reported", async () => {
+    const list = JSON.stringify({
+      changes: [
+        { name: "enforce-prerelease-tag-suffix", completedTasks: 0, totalTasks: 0, lastModified: "2026-12-20T12:00:00.000Z", status: "no-tasks" },
+      ],
+    })
+    const status = JSON.stringify({
+      changes: [
+        {
+          changeName: "enforce-prerelease-tag-suffix",
+          artifacts: [
+            { id: "proposal", outputPath: "proposal.md", status: "done", requires: [] },
+            { id: "specs", outputPath: "specs/**/*.md", status: "skipped", requires: ["proposal"] },
+          ],
+        },
+      ],
+    })
+    const result = await openspecRunner({ exec: stubCli(list, status) })
+    expect(result).toEqual({
+      kind: "ok",
+      proposals: [
+        {
+          name: "enforce-prerelease-tag-suffix",
+          lastModified: "2026-12-20T12:00:00.000Z",
+          completedTasks: 0,
+          totalTasks: 0,
+          taskStatus: "no-tasks",
+          artifacts: [
+            { id: "proposal", status: "done" },
+            { id: "specs", status: "skipped" },
+          ],
+        },
+      ],
+    })
+  })
+
   test("1.17.0 research payloads pass through the same path, missingDeps tolerated", async () => {
     const result = await openspecRunner({ exec: stubCli(LIST_1_17, STATUS_1_17) })
     expect(result).toEqual({
