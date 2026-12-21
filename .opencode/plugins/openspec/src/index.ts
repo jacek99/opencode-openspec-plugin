@@ -9,7 +9,7 @@ import { startPoller } from "./poller.ts"
 import type { PollerHandle } from "./poller.ts"
 import { openspecRunner } from "./runner.ts"
 import { openspecRpc } from "./rpc.ts"
-import { createWorktrunkTrigger, type WorktrunkService } from "./worktrunk.ts"
+import { createWorktrunkTrigger, originalPromptTexts, type WorktrunkService } from "./worktrunk.ts"
 import type { RpcRegistration } from "@opencode/plugin/effect/rpc"
 
 // Transport: Standard Schema validators in rpc.ts (host JSON-schema conversion drops fields).
@@ -99,14 +99,10 @@ export default Plugin.define({
         ).then((session) => session.location.directory)
       // The binder is built once; the trigger rides beside it (D1).
       const bindShellCommand = createSessionBinder({ bind: poller.bindSession, markSkill: poller.markSkill })
-      const sessionMessages = (sessionID: string) =>
+      const sessionPromptTexts = (sessionID: string) =>
         Effect.runPromise(
           ctx.session.context({ sessionID: sessionID as Parameters<typeof ctx.session.context>[0]["sessionID"] }),
-        ).then((messages) =>
-          messages
-            .filter((message) => message.type === "user" || message.type === "assistant")
-            .map((message) => JSON.stringify(message)),
-        )
+        ).then(originalPromptTexts)
 
       // The worktrunk service (D1, D2): adapters bridge the Effect ctx into the module's
       // promise-based deps; classification, creation, and the toggle stay Effect-free.
@@ -115,7 +111,7 @@ export default Plugin.define({
         projectCanonical: ctx.location.project.canonical,
         directory: ctx.location.directory,
         sessionDirectory,
-        sessionMessages,
+        sessionPromptTexts,
         sessionMove: (input) =>
           Effect.runPromise(
             ctx.session.move({
