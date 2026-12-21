@@ -34,6 +34,15 @@ describe("publish workflow", () => {
     }
   })
 
+  test("guards the tag/flag agreement between the gate and the version stamp", () => {
+    const guard = steps[at("prerelease-tag.ts")]
+    expect(guard.run).toBe(
+      'mise exec -- bun run src/prerelease-tag.ts "${{ github.event.release.tag_name }}" "${{ github.event.release.prerelease }}"',
+    )
+    expect(at("prerelease-tag.ts")).toBeGreaterThan(at("tsc --noEmit"))
+    expect(at("prerelease-tag.ts")).toBeLessThan(at("npm version"))
+  })
+
   test("stamps the release tag as the version and keeps a pre-release off latest", () => {
     const stamp = steps[at("npm version")]
     const publish = steps[at("npm publish")]
