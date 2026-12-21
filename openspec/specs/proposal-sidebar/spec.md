@@ -111,7 +111,7 @@ When the project has no OpenSpec root, the panel SHALL render nothing at all —
 - **THEN** the panel contributes no visible content in either collapse state
 
 ### Requirement: Live snapshot updates
-The panel SHALL reflect the current snapshot; updates SHALL appear without restarting the plugin or toggling the panel. The panel SHALL apply an `updated` event only when the event and the panel both belong to a project directory and the two directories are the same; any other `updated` event SHALL be ignored.
+The panel SHALL reflect the current snapshot; updates SHALL appear without restarting the plugin or toggling the panel. The panel's project directory SHALL be resolved at evaluation time — not captured when the plugin loads — so a session directory change re-binds the panel without a plugin re-setup. The panel SHALL apply an `updated` event only when the event and the panel both belong to a project directory and the two directories are the same; any other `updated` event SHALL be ignored.
 
 #### Scenario: A proposal completes its tasks
 - **WHEN** a poll produces a snapshot where a proposal's state changed from Ready to apply to Ready to archive
@@ -132,6 +132,14 @@ The panel SHALL reflect the current snapshot; updates SHALL appear without resta
 #### Scenario: Update without a known project directory
 - **WHEN** an `updated` event arrives carrying no project directory, or the panel's own project directory is unknown
 - **THEN** the panel ignores the event and keeps its current snapshot
+
+#### Scenario: Session moves into a created worktree
+- **WHEN** the session's directory changes after a worktrunk worktree is created and the next `updated` event arrives for the new directory
+- **THEN** the panel renders that event's snapshot — the worktree's proposals and, when integration is active, the `(Worktrunk)` marker — without a plugin re-setup
+
+#### Scenario: Pre-move data does not outlive the move
+- **WHEN** the panel shows the previous directory's snapshot at the moment worktrunk moves the session into a newly created worktree
+- **THEN** the panel replaces it with the next `updated` event's snapshot for the new directory within one poll cycle (~10 s) of the move
 
 ### Requirement: Sidebar state labels
 Each row SHALL display the proposal's derived state as `Drafting`, `Ready to apply`, `Proposing...`, `Applying...`, `Ready to verify`, `Verifying...`, `Ready to archive`, or `Archiving...`, and an exploring overlay as `Exploring...`.
