@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  # npm provenance needs the OIDC id-token; setup-node@v7 ships npm >= 10.
+  id-token: write
 
 jobs:
   publish:
@@ -35,6 +37,6 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: npm version "${TAG#v}" --no-git-tag-version --allow-same-version
       # A GitHub pre-release must not become the version a bare install gets.
-      - run: npm publish --tag "${{ github.event.release.prerelease && 'prerelease' || 'latest' }}"
+      - run: npm publish --provenance --tag "${{ github.event.release.prerelease && 'prerelease' || 'latest' }}"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
