@@ -324,6 +324,65 @@ describe("worktrunk removal label", () => {
   })
 })
 
+describe("worktrunk blocked hint", () => {
+  const HINT = "(commit & push to enable worktree removal)"
+  const LABEL = "Remove worktrunk git worktree"
+  const blocked = (snapshot: Snapshot): Snapshot => ({ ...snapshot, worktrunk: "tier-2", worktrunkBlocked: true })
+  const current = ok([view({ name: "add-ci", mostCurrent: true })])
+
+  test("renders muted under the title in the expanded panel, without the label", async () => {
+    const t = await renderPanel(blocked(current))
+    const visible = lines(t.captureCharFrame())
+    expect(visible[0]).toContain("▼ OpenSpec")
+    expect(visible[1]).toContain(HINT)
+    expect(t.captureCharFrame()).not.toContain(LABEL)
+    const spans = t.captureSpans().lines.flatMap((line) => line.spans)
+    const hint = spans.find((s) => s.text.includes(HINT))
+    expect(hint?.fg?.equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+  })
+
+  test("gives way to the removal label once the gate opens", async () => {
+    const opened = await renderPanel({ ...current, worktrunk: "tier-2", worktrunkRemove: true })
+    expect(opened.captureCharFrame()).toContain(LABEL)
+    expect(opened.captureCharFrame()).not.toContain(HINT)
+    const both = await renderPanel({ ...current, worktrunk: "tier-2", worktrunkRemove: true, worktrunkBlocked: true })
+    expect(both.captureCharFrame()).toContain(LABEL)
+    expect(both.captureCharFrame()).not.toContain(HINT)
+  })
+
+  test("absent while the change is active, collapsed, or on the error panel", async () => {
+    const active = await renderPanel({ ...current, worktrunk: "tier-2" })
+    expect(active.captureCharFrame()).not.toContain(HINT)
+    const collapsed = await renderPanel(blocked(current), true)
+    expect(collapsed.captureCharFrame()).not.toContain(HINT)
+    const error = await renderPanel(blocked({ kind: "cli-unavailable" }))
+    expect(error.captureCharFrame()).not.toContain(HINT)
+    expect(error.captureCharFrame()).toContain(ERROR_ROW)
+  })
+
+  test("is inert: clicking its row never asks for a removal, the label's row does", async () => {
+    const clicks: string[] = []
+    const render = async (snapshot: Snapshot) => {
+      const t = await testRender(() => PanelContent(snapshot, false, theme, () => {}, undefined, () => clicks.push("remove")), {
+        width: 64,
+        height: 12,
+      })
+      disposers.push(() => t.dispose())
+      return t
+    }
+    const hint = await render(blocked(current))
+    await hint.renderOnce()
+    hint.mockMouse.click(2, 1)
+    await hint.renderOnce()
+    expect(clicks).toEqual([])
+    const label = await render({ ...current, worktrunk: "tier-2", worktrunkRemove: true })
+    await label.renderOnce()
+    label.mockMouse.click(2, 1)
+    await label.renderOnce()
+    expect(clicks).toEqual(["remove"])
+  })
+})
+
 describe("location change", () => {
   const mainLocation = { directory: "/tmp/opencode/project" }
   const worktreeLocation = { directory: "/tmp/opencode/worktree" }

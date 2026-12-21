@@ -245,6 +245,13 @@ describe("isSnapshot", () => {
     expect(isSnapshot({ kind: "ok", proposals: [], worktrunkRemove: "yes" })).toBe(false)
   })
 
+  test("accepts the blocked-removal hint flag only as true or absent", () => {
+    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-2", worktrunkBlocked: true })).toBe(true)
+    expect(isSnapshot({ kind: "no-root", worktrunk: "tier-1", worktrunkBlocked: true })).toBe(true)
+    expect(isSnapshot({ kind: "ok", proposals: [], worktrunkBlocked: false })).toBe(false)
+    expect(isSnapshot({ kind: "ok", proposals: [], worktrunkBlocked: "yes" })).toBe(false)
+  })
+
   test("rejects malformed kinds, proposals, and activity values", () => {
     expect(isSnapshot(null)).toBe(false)
     expect(isSnapshot({ kind: "ok" })).toBe(false)

@@ -166,6 +166,8 @@ export type WorktrunkTriggerDeps = CreateDeps & {
   readonly storageRemove: (key: string) => Promise<void>
   readonly worktreeRemove: (input: { directory: string; force: boolean }) => Promise<void>
   readonly directoryExists: (directory: string) => boolean
+  /** The removal gate's `git status`, spawned in the recorded worktree. */
+  readonly gitStatus: Exec
   readonly reclassifyMs?: number
 }
 
@@ -188,6 +190,17 @@ export const recordKey = (directory: string): string => `worktrunk:record:${dire
 
 /** Outcome of an explicit removal click; `message` is the user-facing toast text. */
 export type RemovalResult = { ok: boolean; message: string }
+
+/** `git status --porcelain=v1 --branch --untracked-files=normal` output reads as safe to
+ * remove iff it is exactly the header line, the branch tracks an upstream (`...`), and the
+ * bracket suffix carries no `ahead` — so `[gone]` (remote deleted after the push) and
+ * `[behind N]` count as pushed. Any further line is a staged, unstaged, or untracked change. */
+export function removalSafe(stdout: string): boolean {
+  const lines = stdout.trimEnd().split("\n")
+  const header = lines[0] ?? ""
+  const suffix = header.match(/\[[^\]]*\]$/)?.[0] ?? ""
+  return lines.length === 1 && header.startsWith("## ") && header.includes("...") && !suffix.includes("ahead")
+}
 
 /** The worktrunk service (D1, D2, D8): the session-binder trigger, the snapshot stamper,
  * the persisted toggle, and eager priming. Async work runs detached — every failure path
@@ -261,21 +274,35 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     }
   }
 
+    /** The gate's git check (fail-safe closed): only a zero exit whose status `removalSafe`
+   * accepts opens the gate — a failed or nonzero exec reads as blocked and logs. */
+  const isCleanAndPushed = async (directory: string): Promise<boolean> => {
+    try {
+      const out = await deps.gitStatus(["status", "--porcelain=v1", "--branch", "--untracked-files=normal"], { cwd: directory })
+      return out.exitCode === 0 && removalSafe(out.stdout)
+    } catch (error) {
+      deps.logWarning("OpenSpec worktrunk git status failed", error)
+      return false
+    }
+  }
+
   /** Stamp the poller's snapshot with the current integration state: the tier field
    * appears only while the integration is active and enabled, and stale fields are
-   * stripped (D3). `worktrunkRemove` is added once the recorded change has left the
-   * active proposal list (archived or deleted) — one poll cycle of latency. A record
-   * whose worktree directory no longer exists is stale and gets cleared. */
+   * stripped (D3). Once the recorded change has left the active proposal list (archived
+   * or deleted — one poll cycle of latency), `worktrunkRemove` is added when the worktree
+   * is clean and pushed and `worktrunkBlocked` otherwise. A record whose worktree
+   * directory no longer exists is stale and gets cleared. */
   const stamp = async <T extends object>(snapshot: T): Promise<T> => {
     await seed()
     const current = await reclassify()
-    const { worktrunk: _drop, worktrunkRemove: _dropRemove, ...rest } = snapshot as T & {
+    const { worktrunk: _drop, worktrunkRemove: _dropRemove, worktrunkBlocked: _dropBlocked, ...rest } = snapshot as T & {
       worktrunk?: unknown
       worktrunkRemove?: unknown
+      worktrunkBlocked?: unknown
     }
     const base = rest as T
     if (degraded || !enabled || current === "tier-3") return base
-    let removalReady = false
+    let gate: { worktrunkRemove?: true; worktrunkBlocked?: true } = {}
     const record = await readRecord()
     if (record !== undefined) {
       if (!deps.directoryExists(record.directory)) {
@@ -284,12 +311,14 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
           .catch((error) => deps.logWarning("OpenSpec worktrunk record cleanup failed", error))
       } else {
         const proposals = (snapshot as { proposals?: unknown }).proposals
-        removalReady =
+        const archived =
           Array.isArray(proposals) &&
           !proposals.some((p) => (p as { name?: unknown } | null)?.name === record.changeName)
+        // Archived is necessary, not sufficient: the label waits for a clean, pushed worktree.
+        if (archived) gate = (await isCleanAndPushed(record.directory)) ? { worktrunkRemove: true } : { worktrunkBlocked: true }
       }
     }
-    return { ...base, worktrunk: current, ...(removalReady ? { worktrunkRemove: true } : {}) } as T
+    return { ...base, worktrunk: current, ...gate } as T
   }
 
   /** Flip the persisted toggle and report the new state; a failed save logs and keeps

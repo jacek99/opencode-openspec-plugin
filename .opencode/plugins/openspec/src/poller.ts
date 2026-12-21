@@ -53,6 +53,8 @@ export type PollerOptions = {
   now?: Now
   loadMarks?: LoadMarks
   saveMarks?: SaveMarks
+  /** Async integration fields join the cache key; calls are serialized to preserve publication order. */
+  stamp?: (snapshot: Snapshot) => Promise<Snapshot>
   onSnapshot: (snapshot: Snapshot) => void
 }
 
@@ -86,6 +88,7 @@ export function startPoller({
   now = realNow,
   loadMarks,
   saveMarks,
+  stamp,
   onSnapshot,
 }: PollerOptions) {
   let stopped = false
@@ -113,12 +116,21 @@ export function startPoller({
     resolveReady = resolve
   })
 
-  const publish = (snapshot: Snapshot): void => {
+  const publishNow = (snapshot: Snapshot): void => {
     const key = JSON.stringify(snapshot)
     cache = snapshot
     if (key === cacheKey) return
     cacheKey = key
     onSnapshot(snapshot)
+  }
+  let publishChain = Promise.resolve()
+  const publish = (snapshot: Snapshot): Promise<void> => {
+    if (stamp === undefined) {
+      publishNow(snapshot)
+      return Promise.resolve()
+    }
+    publishChain = publishChain.then(() => stamp(snapshot)).then(publishNow)
+    return publishChain
   }
 
   const live = (sessionID: string, lastActive: number): boolean =>
@@ -153,7 +165,7 @@ export function startPoller({
   // Emit current truth: the last fetch re-derived with live marks. No-op before the first cycle.
   const emitCurrent = (): void => {
     if (lastFetch === undefined) return
-    publish(deriveState(lastFetch, liveMarks(), activity()))
+    void publish(deriveState(lastFetch, liveMarks(), activity()))
   }
 
   const noteMutation = (sessionID: string): void => {
@@ -242,7 +254,7 @@ export function startPoller({
         if (now() - touched > ARCHIVE_MARK_TTL_MS) archiveMarks.delete(name)
       }
       lastFetch = fetchResult
-      publish(deriveState(fetchResult, liveMarks(), activity()))
+      await publish(deriveState(fetchResult, liveMarks(), activity()))
       resolveReady()
     } finally {
       inFlight = false

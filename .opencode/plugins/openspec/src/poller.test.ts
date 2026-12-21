@@ -135,6 +135,39 @@ describe("startPoller", () => {
     expect(clock.count()).toBe(1)
   })
 
+  test("an unchanged fetch emits when its stamped gate changes, then dedupes again", async () => {
+    const clock = fakeClock()
+    let blocked = true
+    let stamps = 0
+    const emitted: Snapshot[] = []
+    const poller = startPoller({
+      fetch: () => Promise.resolve(okFetch()),
+      schedule: clock.schedule,
+      stamp: (snapshot) => {
+        stamps++
+        return Promise.resolve({
+          ...snapshot,
+          worktrunk: "tier-2",
+          ...(blocked ? { worktrunkBlocked: true as const } : { worktrunkRemove: true as const }),
+        })
+      },
+      onSnapshot: (snapshot) => emitted.push(snapshot),
+    })
+    await poller.ready
+    blocked = false
+    clock.fire()
+    await flush()
+    expect(stamps).toBe(2)
+    expect(emitted[0]?.worktrunkBlocked).toBe(true)
+    expect(emitted.map((snapshot) => snapshot.worktrunkRemove)).toEqual([undefined, true])
+    expect(emitted[1]?.worktrunkBlocked).toBeUndefined()
+    expect(poller.snapshot()).toEqual(emitted[1])
+    clock.fire()
+    await flush()
+    expect(stamps).toBe(3)
+    expect(emitted).toHaveLength(2)
+  })
+
   test("a changed fetch emits exactly one update carrying the new snapshot", async () => {
     const { clock, emitted, poller } = startTest([okFetch("a"), okFetch("a", "b")])
     await poller.ready

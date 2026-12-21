@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { createPromptHandler, createSessionBinder } from "./skills.ts"
 import { createToolEventHandler } from "./archive.ts"
 import type { ToolEvent } from "./archive.ts"
-import { cliLogLine, initCli, spawnWt } from "./cli.ts"
+import { cliLogLine, initCli, spawnGit, spawnWt } from "./cli.ts"
 import { startPoller } from "./poller.ts"
 import type { PollerHandle } from "./poller.ts"
 import { openspecRunner } from "./runner.ts"
@@ -82,12 +82,10 @@ export default Plugin.define({
               Effect.catch((error) => Effect.logWarning("OpenSpec mark save failed", error)),
             ),
           ),
+        // Stamp before change detection so git-only gate changes publish on the next poll.
+        stamp: (snapshot) => worktrunk.stamp(snapshot),
         // Bridge from the Effect-free poller into the host's RPC stream; fires once per actual change.
-        // Stamping is async (toggle seed + reclassify), so the emit follows its resolution.
-        onSnapshot: (snapshot) =>
-          void worktrunk
-            .stamp(snapshot)
-            .then((stamped) => void Effect.runFork(registration.events.emit("updated", { snapshot: stamped }))),
+        onSnapshot: (snapshot) => void Effect.runFork(registration.events.emit("updated", { snapshot })),
       })
 
       // Agent shell tool calls are the archive and bind signal: execute.before marks optimistically,
@@ -132,6 +130,7 @@ export default Plugin.define({
             ctx.worktree.refresh({ projectID: input.projectID as typeof ctx.location.project.id }),
           ),
         wtExec: spawnWt,
+        gitStatus: spawnGit,
         logWarning: (message, error) => void Effect.runFork(Effect.logWarning(message, error)),
         emitToast: (folder) => void Effect.runFork(registration.events.emit("worktrunk-toast", { folder })),
         worktreeList: () => Effect.runPromise(ctx.worktree.list({ projectID: ctx.location.project.id })),
