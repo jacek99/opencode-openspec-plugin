@@ -13,6 +13,14 @@ proposal list. Sidebar, footer, and overview UI arrive in later slices.
   unrelated placeholder package; do not install it.
 - [bun](https://bun.sh), for dev dependencies and tests
 
+## Security posture
+Socket's analysis flags shell access: that is by design — the plugin spawns
+the `openspec` CLI (`openspec list --json`, `openspec status --all --json`)
+and nothing else; there is no network, filesystem, or eval use. The
+`recently published` and `unpopular package` alerts decay as the package
+ages and adoption grows. Current analysis:
+<https://socket.dev/npm/package/opencode-openspec>
+
 ## Install
 
 ```bash

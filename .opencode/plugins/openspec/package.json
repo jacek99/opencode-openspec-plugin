@@ -3,9 +3,22 @@
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jacek99/opencode-openspec-plugin.git",
+    "directory": ".opencode/plugins/openspec"
+  },
+  "bugs": {
+    "url": "https://github.com/jacek99/opencode-openspec-plugin/issues"
+  },
+  "homepage": "https://github.com/jacek99/opencode-openspec-plugin#readme",
+  "keywords": ["opencode", "openspec", "plugin"],
   "files": [
     "src",
-    "README.md"
+    "README.md",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "!src/smoke-env.ts"
   ],
   "exports": {
     ".": "./src/index.ts",
@@ -31,5 +44,11 @@
     "@opentui/core": "^0.8.0",
     "@opentui/solid": "^0.8.0",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "tar": "^8.0.2",
+    "parse5": "^8.1.1",
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.8"
   }
 }

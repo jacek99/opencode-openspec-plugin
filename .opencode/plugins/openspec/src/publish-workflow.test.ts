@@ -6,6 +6,7 @@ const workflow = Bun.YAML.parse(
   await Bun.file(new URL("../../../../.github/workflows/publish.yml", import.meta.url)).text(),
 ) as {
   on: Record<string, { types?: string[] }>
+  permissions: Record<string, string>
   jobs: Record<string, { steps: Array<Record<string, unknown>> }>
 }
 
@@ -49,8 +50,14 @@ describe("publish workflow", () => {
     expect(stamp.env).toEqual({ TAG: "${{ github.event.release.tag_name }}" })
     expect(stamp.run).toBe('npm version "${TAG#v}" --no-git-tag-version --allow-same-version')
     expect(publish.run).toBe(
-      `npm publish --tag "\${{ github.event.release.prerelease && 'prerelease' || 'latest' }}"`,
+      `npm publish --provenance --tag "\${{ github.event.release.prerelease && 'prerelease' || 'latest' }}"`,
     )
     expect(publish.env).toEqual({ NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" })
+  })
+
+  // Spec: package-hardening — releases publish with npm provenance (GitHub OIDC).
+  test("publishes with provenance", () => {
+    expect(runs.some((run) => run.includes("npm publish --provenance"))).toBe(true)
+    expect(workflow.permissions["id-token"]).toBe("write")
   })
 })
