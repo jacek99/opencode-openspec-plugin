@@ -226,7 +226,11 @@ export function PanelContent(
         <text wrapMode="none" selectable={false} fg={successBase(theme)} onMouseDown={onRemoveWorktrunk}>Remove worktrunk git worktree</text>
       ) : snapshot.worktrunkBlocked === true ? (
         // Archived, but the worktree still has uncommitted or unpushed work: muted and inert.
-        <text wrapMode="none" selectable={false} fg={theme.text.muted}>{"(commit & push to enable worktree removal)"}</text>
+        // Two short lines: one long line gets cut off in the narrow sidebar.
+        <>
+          <text wrapMode="none" selectable={false} fg={theme.text.muted}><i>{"commit & push"}</i></text>
+          <text wrapMode="none" selectable={false} fg={theme.text.muted}><i>{"before worktree removal"}</i></text>
+        </>
       ) : null}
       {activityRow(snapshot.activity, theme)}
       {snapshot.proposals.length === 0 ? (

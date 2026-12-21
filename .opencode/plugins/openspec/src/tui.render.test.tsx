@@ -325,7 +325,8 @@ describe("worktrunk removal label", () => {
 })
 
 describe("worktrunk blocked hint", () => {
-  const HINT = "(commit & push to enable worktree removal)"
+  const HINT_L1 = "commit & push"
+  const HINT_L2 = "before worktree removal"
   const LABEL = "Remove worktrunk git worktree"
   const blocked = (snapshot: Snapshot): Snapshot => ({ ...snapshot, worktrunk: "tier-2", worktrunkBlocked: true })
   const current = ok([view({ name: "add-ci", mostCurrent: true })])
@@ -334,29 +335,33 @@ describe("worktrunk blocked hint", () => {
     const t = await renderPanel(blocked(current))
     const visible = lines(t.captureCharFrame())
     expect(visible[0]).toContain("▼ OpenSpec")
-    expect(visible[1]).toContain(HINT)
+    expect(visible[1]).toContain(HINT_L1)
+    expect(visible[2]).toContain(HINT_L2)
     expect(t.captureCharFrame()).not.toContain(LABEL)
     const spans = t.captureSpans().lines.flatMap((line) => line.spans)
-    const hint = spans.find((s) => s.text.includes(HINT))
-    expect(hint?.fg?.equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+    for (const part of [HINT_L1, HINT_L2]) {
+      const hint = spans.find((s) => s.text.includes(part))
+      expect(hint?.fg?.equals(RGBA.fromHex(theme.text.muted))).toBe(true)
+      expect((hint?.attributes ?? 0) & createTextAttributes({ italic: true })).toBe(createTextAttributes({ italic: true }))
+    }
   })
 
   test("gives way to the removal label once the gate opens", async () => {
     const opened = await renderPanel({ ...current, worktrunk: "tier-2", worktrunkRemove: true })
     expect(opened.captureCharFrame()).toContain(LABEL)
-    expect(opened.captureCharFrame()).not.toContain(HINT)
+    expect(opened.captureCharFrame()).not.toContain(HINT_L1)
     const both = await renderPanel({ ...current, worktrunk: "tier-2", worktrunkRemove: true, worktrunkBlocked: true })
     expect(both.captureCharFrame()).toContain(LABEL)
-    expect(both.captureCharFrame()).not.toContain(HINT)
+    expect(both.captureCharFrame()).not.toContain(HINT_L1)
   })
 
   test("absent while the change is active, collapsed, or on the error panel", async () => {
     const active = await renderPanel({ ...current, worktrunk: "tier-2" })
-    expect(active.captureCharFrame()).not.toContain(HINT)
+    expect(active.captureCharFrame()).not.toContain(HINT_L1)
     const collapsed = await renderPanel(blocked(current), true)
-    expect(collapsed.captureCharFrame()).not.toContain(HINT)
+    expect(collapsed.captureCharFrame()).not.toContain(HINT_L1)
     const error = await renderPanel(blocked({ kind: "cli-unavailable" }))
-    expect(error.captureCharFrame()).not.toContain(HINT)
+    expect(error.captureCharFrame()).not.toContain(HINT_L1)
     expect(error.captureCharFrame()).toContain(ERROR_ROW)
   })
 
