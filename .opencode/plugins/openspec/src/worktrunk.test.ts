@@ -11,6 +11,7 @@ import {
  createTier2,
  createWorktrunkTrigger,
  folderName,
+ originalPromptTexts,
  parseWtDirectory,
  removalSafe,
  scanIssueId,
@@ -38,7 +39,7 @@ describe("branchFor", () => {
 
  test("an issue id is prepended to the name", () => {
   expect(branchFor("sidebar-tweak", "JIRA-12345")).toBe("feature/JIRA-12345-sidebar-tweak")
-  expect(branchFor("fix-crash", "#42")).toBe("bug/#42-fix-crash")
+  expect(branchFor("fix-crash", "OPS-42")).toBe("bug/OPS-42-fix-crash")
  })
 })
 
@@ -47,13 +48,14 @@ describe("scanIssueId", () => {
   expect(scanIssueId(["see JIRA-12345 before merging"])).toBe("JIRA-12345")
  })
 
- test("finds a GitHub-style id", () => {
-  expect(scanIssueId(["tracked in #123"])).toBe("#123")
+ test("GitHub-style ids are not recognized", () => {
+  expect(scanIssueId(["tracked in #123"])).toBeUndefined()
+  expect(scanIssueId(["see #8080 too"])).toBeUndefined()
  })
 
  test("the first match in text order wins", () => {
-  expect(scanIssueId(["none here", "opens ABC-7 then #9"])).toBe("ABC-7")
-  expect(scanIssueId(["#9 then ABC-7"])).toBe("#9")
+  expect(scanIssueId(["none here", "opens ABC-7 then DEF-9"])).toBe("ABC-7")
+  expect(scanIssueId(["still nothing", "DEF-9 then ABC-7"])).toBe("DEF-9")
  })
 
  test("no id yields undefined", () => {
@@ -61,11 +63,34 @@ describe("scanIssueId", () => {
   expect(scanIssueId([])).toBeUndefined()
  })
 
- test("accepted noise is pinned", () => {
+ test("rejected noise is pinned", () => {
   // Lowercase prefixes are not JIRA ids.
   expect(scanIssueId(["abc-12 lowercase"])).toBeUndefined()
-  // A version string yields its integer part (documented, accepted).
-  expect(scanIssueId(["runs on GLM-5.3 today"])).toBe("GLM-5")
+  // A version string is rejected, not truncated to its integer part.
+  expect(scanIssueId(["runs on GLM-5.3 today"])).toBeUndefined()
+  // Digits in the project key are valid JIRA.
+  expect(scanIssueId(["the A5-1 key works"])).toBe("A5-1")
+ })
+})
+
+describe("originalPromptTexts", () => {
+ test("extracts the first user message's text", () => {
+  expect(originalPromptTexts([{ type: "assistant", text: "ABC-1 noise" }, { type: "user", text: "please fix ABC-9" }])).toEqual([
+   "please fix ABC-9",
+  ])
+ })
+
+ test("later user messages are ignored", () => {
+  expect(originalPromptTexts([{ type: "user", text: "first" }, { type: "user", text: "second" }])).toEqual(["first"])
+ })
+
+ test("no user message yields no texts", () => {
+  expect(originalPromptTexts([{ type: "assistant", text: "hi" }])).toEqual([])
+  expect(originalPromptTexts([])).toEqual([])
+ })
+
+ test("a user message without text yields no texts", () => {
+  expect(originalPromptTexts([{ type: "user" }])).toEqual([])
  })
 })
 
@@ -105,7 +130,7 @@ const baseCreateDeps: CreateDeps = {
  projectCanonical: CANONICAL,
  directory: "/repo",
  sessionDirectory: () => Promise.resolve(CANONICAL),
- sessionMessages: () => Promise.resolve([]),
+ sessionPromptTexts: () => Promise.resolve([]),
  sessionMove: () => Promise.resolve(undefined),
  worktreeCreate: () => Promise.resolve({ directory: "/repo/.wt/feature/x" }),
  worktreeRefresh: () => Promise.resolve(undefined),
@@ -238,7 +263,7 @@ const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): Trig
   deps: {
    ...baseCreateDeps,
    sessionDirectory: () => Promise.resolve(CANONICAL),
-   sessionMessages: () => Promise.resolve(["please handle JIRA-99"]),
+   sessionPromptTexts: () => Promise.resolve(["please handle JIRA-99"]),
    sessionMove: (input) => {
     harness.moved.push(input)
     return Promise.resolve(undefined)
@@ -309,6 +334,31 @@ describe("createWorktrunkTrigger", () => {
   await Bun.sleep(0)
   expect(harness.creates).toEqual([{ projectID: "proj_1", name: "feature/JIRA-99-sidebar-tweak" }])
   expect(harness.spawns).toEqual([])
+ })
+
+ test("no id in the original prompt omits the issue segment", async () => {
+  const harness = makeTriggerHarness({
+   sessionPromptTexts: () => Promise.resolve([]),
+   worktreeList: () => Promise.resolve([{ directory: CANONICAL, strategy: "worktrunk" }]),
+   wtOnPath: () => false,
+  })
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(harness.creates).toEqual([{ projectID: "proj_1", name: "feature/sidebar-tweak" }])
+ })
+
+ test("a prompt-texts lookup failure logs and creates without an id", async () => {
+  const harness = makeTriggerHarness({
+   sessionPromptTexts: () => Promise.reject(new Error("context down")),
+   worktreeList: () => Promise.resolve([{ directory: CANONICAL, strategy: "worktrunk" }]),
+   wtOnPath: () => false,
+  })
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(harness.warns.map(([message]) => message)).toContain("OpenSpec worktrunk message scan failed")
+  expect(harness.creates).toEqual([{ projectID: "proj_1", name: "feature/sidebar-tweak" }])
  })
 
  test("a --change command on an existing change does not create", async () => {

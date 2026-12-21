@@ -17,19 +17,30 @@ export function branchFor(changeName: string, issueId?: string): string {
   return issueId === undefined ? `${type}/${changeName}` : `${type}/${issueId}-${changeName}`
 }
 
-/** JIRA-style `ABC-123` (uppercase prefix, digits) or GitHub-style `#123`; the first
- * match in text order wins. Known accepted noise (design Risks): `GLM-5.3` yields
- * `GLM-5`, and a `#53` mention of an unrelated issue reads as an issue id. */
-const ISSUE_ID = /\b[A-Z][A-Z0-9]+-\d+\b|#\d+/g
+/** JIRA-style `ABC-123` (uppercase project key, digits); the first match in text order
+ * wins. A decimal suffix rejects version strings (`GLM-5.3` matches nothing); GitHub-style
+ * `#123` is not an id (issue #72: JIRA-only). */
+const ISSUE_ID = /\b[A-Z][A-Z0-9]+-\d+\b(?!\.\d)/g
 
-/** The first issue id across the session's message texts, in message order, or undefined
- * when none appears (D5). */
+/** The first issue id across the given texts (the original prompt's), or undefined when
+ * none appears (D5). */
 export function scanIssueId(texts: readonly string[]): string | undefined {
   for (const text of texts) {
     const id = text.match(ISSUE_ID)?.[0]
     if (id !== undefined) return id
   }
   return undefined
+}
+
+/** The session's original prompt: the first user message's flat `text` — `[]` when the
+ * session has no user message (assistant and later messages never contribute ids;
+ * issue #72). The host contract (`SessionMessage.Info`) has no parts array; the
+ * structural type accepts its whole union and typecheck pins the fit. */
+export function originalPromptTexts(
+  messages: readonly { readonly type: string; readonly text?: string }[],
+): readonly string[] {
+  const prompt = messages.find((message) => message.type === "user")
+  return prompt !== undefined && prompt.text !== undefined ? [prompt.text] : []
 }
 
 /** The three integration tiers (D2): tier 1 = worktrunk registered with the host, tier 2
@@ -66,7 +77,7 @@ export type CreateDeps = {
   readonly projectCanonical: string
   readonly directory: string
   readonly sessionDirectory: (sessionID: string) => Promise<string>
-  readonly sessionMessages: (sessionID: string) => Promise<readonly string[]>
+  readonly sessionPromptTexts: (sessionID: string) => Promise<readonly string[]>
   readonly sessionMove: (input: { sessionID: string; directory: string }) => Promise<unknown>
   readonly worktreeCreate: (input: { projectID: string; name: string }) => Promise<{ directory: string }>
   readonly worktreeRefresh: (input: { projectID: string }) => Promise<void>
@@ -362,7 +373,7 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     if (insideForeignEntry(sessionDir, entries, root)) return
     let texts: readonly string[] = []
     try {
-      texts = await deps.sessionMessages(sessionID)
+      texts = await deps.sessionPromptTexts(sessionID)
     } catch (error) {
       deps.logWarning("OpenSpec worktrunk message scan failed", error)
     }
