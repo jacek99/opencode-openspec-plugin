@@ -265,18 +265,18 @@ describe("worktrunk title marker", () => {
     const t = await renderPanel(withTier(ok([view({ name: "add-ci", mostCurrent: true })])))
     const visible = lines(t.captureCharFrame())
     expect(visible[0]).toContain("▼ OpenSpec")
-    expect(visible[0]).toContain("(Worktrunk)")
+    expect(visible[0]).toContain("(worktrunk detected)")
   })
 
   test("present: suffix on the collapsed title too", async () => {
     const t = await renderPanel(withTier(ok([view({ name: "add-ci", mostCurrent: true })])), true)
-    expect(lines(t.captureCharFrame())[0]).toContain("▶ OpenSpec (Worktrunk)")
+    expect(lines(t.captureCharFrame())[0]).toContain("▶ OpenSpec (worktrunk detected)")
   })
 
   test("suffix renders muted italic after the bold name", async () => {
     const t = await renderPanel(withTier(ok([view({ name: "add-ci", mostCurrent: true })])))
     const spans = t.captureSpans().lines.flatMap((line) => line.spans)
-    const marker = spans.find((s) => s.text.includes("(Worktrunk)"))
+    const marker = spans.find((s) => s.text.includes("(worktrunk detected)"))
     const name = spans.find((s) => s.text === "OpenSpec")
     expect(marker?.fg?.equals(RGBA.fromHex(theme.text.muted))).toBe(true)
     expect((marker?.attributes ?? 0) & createTextAttributes({ italic: true })).toBe(createTextAttributes({ italic: true }))
@@ -286,9 +286,9 @@ describe("worktrunk title marker", () => {
 
   test("absent: plain title in expanded and collapsed", async () => {
     const expanded = await renderPanel(ok([view({ name: "add-ci", mostCurrent: true })]))
-    expect(expanded.captureCharFrame()).not.toContain("(Worktrunk)")
+    expect(expanded.captureCharFrame()).not.toContain("(worktrunk detected)")
     const collapsed = await renderPanel(ok([view({ name: "add-ci", mostCurrent: true })]), true)
-    expect(collapsed.captureCharFrame()).not.toContain("(Worktrunk)")
+    expect(collapsed.captureCharFrame()).not.toContain("(worktrunk detected)")
   })
 })
 
@@ -363,7 +363,7 @@ describe("location change", () => {
     updated({ location: mainLocation, data: { snapshot: { ...ok([view({ name: "pre-move" })]) } } })
     await t.renderOnce()
     expect(t.captureCharFrame()).toContain("pre-move")
-    expect(t.captureCharFrame()).not.toContain("(Worktrunk)")
+    expect(t.captureCharFrame()).not.toContain("(worktrunk detected)")
     current = worktreeLocation
     updated({
       location: worktreeLocation,
@@ -372,7 +372,7 @@ describe("location change", () => {
     await t.renderOnce()
     const frame = t.captureCharFrame()
     expect(frame).toContain("post-move")
-    expect(frame).toContain("(Worktrunk)")
+    expect(frame).toContain("(worktrunk detected)")
     expect(frame).not.toContain("pre-move")
   })
 })

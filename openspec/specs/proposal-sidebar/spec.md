@@ -135,7 +135,7 @@ The panel SHALL reflect the current snapshot; updates SHALL appear without resta
 
 #### Scenario: Session moves into a created worktree
 - **WHEN** the session's directory changes after a worktrunk worktree is created and the next `updated` event arrives for the new directory
-- **THEN** the panel renders that event's snapshot — the worktree's proposals and, when integration is active, the `(Worktrunk)` marker — without a plugin re-setup
+- **THEN** the panel renders that event's snapshot — the worktree's proposals and, when integration is active, the `(worktrunk detected)` marker — without a plugin re-setup
 
 #### Scenario: Pre-move data does not outlive the move
 - **WHEN** the panel shows the previous directory's snapshot at the moment worktrunk moves the session into a newly created worktree
