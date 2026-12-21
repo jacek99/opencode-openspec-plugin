@@ -334,6 +334,35 @@ describe("createWorktrunkTrigger", () => {
   expect(harness.spawns).toEqual([])
  })
 
+ test.each([
+  { name: "in-memory-off", stored: undefined, disable: true },
+  { name: "persisted-off", stored: '{"enabled":false}', disable: false },
+ ])("$name trigger has no side effects", async ({ stored, disable }) => {
+  let lookups = 0
+  let classifications = 0
+  const harness = makeTriggerHarness({
+   storageGet: () => Promise.resolve(stored),
+   sessionDirectory: () => {
+    lookups++
+    return Promise.resolve(CANONICAL)
+   },
+   worktreeList: () => {
+    classifications++
+    return Promise.resolve([{ directory: CANONICAL }])
+   },
+  })
+  const service = createWorktrunkTrigger(harness.deps)
+  if (disable) expect(await service.toggle()).toBe(false)
+  service.trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(lookups).toBe(0)
+  expect(classifications).toBe(0)
+  expect(harness.creates).toEqual([])
+  expect(harness.spawns).toEqual([])
+  expect(harness.toasts).toEqual([])
+  expect(harness.moved).toEqual([])
+ })
+
  test("creation failure degrades silently for the project: no move, logged, inactive after", async () => {
   const harness = makeTriggerHarness({
    worktreeList: () => Promise.resolve([{ directory: CANONICAL, strategy: "worktrunk" }]),

@@ -52,16 +52,19 @@ export type LauncherDeps = {
  * expires just that key — an idle reading can precede the host's queue flush, so a
  * keyed pair is treated as still queued. */
 export function createReadyActionLauncher(deps: LauncherDeps) {
-  const queued = new Set<string>()
+  const queued = new Map<string, Promise<unknown>>()
   return (action: ReadyAction, changeName: string): void => {
     if (deps.sessionID === undefined || deps.sessionID === "" || deps.prompt === undefined) return
     const key = `${action.verb}:${changeName}`
     if (deps.status(deps.sessionID) === "running") {
       if (queued.has(key)) return
-      queued.add(key)
+      const request = deps.prompt({ sessionID: deps.sessionID, ...promptPayload(action, changeName), delivery: "queue" })
+      queued.set(key, request)
       // A failed launch deliberately shows nothing (no click-feedback surface is a
-      // non-goal); the next click retries.
-      deps.prompt({ sessionID: deps.sessionID, ...promptPayload(action, changeName), delivery: "queue" }).catch(() => {})
+      // non-goal); the next click retries. Identity protects a newer request for this key.
+      void request.catch(() => {
+        if (queued.get(key) === request) queued.delete(key)
+      })
       return
     }
     if (queued.has(key)) {

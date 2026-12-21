@@ -1,5 +1,5 @@
 import { spawnCli } from "./cli.ts"
-import type { Exec } from "./cli.ts"
+import type { CliStatus, Exec } from "./cli.ts"
 
 export type TaskStatus = "no-tasks" | "in-progress" | "complete"
 export type ArtifactStatus = "done" | "ready" | "blocked" | "skipped"
@@ -28,20 +28,49 @@ type StatusEnvelope = {
 
 const TASK_STATUSES: ReadonlySet<string> = new Set(["no-tasks", "in-progress", "complete"])
 const ARTIFACT_STATUSES: ReadonlySet<string> = new Set(["done", "ready", "blocked", "skipped"])
-const isTaskStatus = (status: string): status is TaskStatus => TASK_STATUSES.has(status)
-const isArtifactStatus = (status: string): status is ArtifactStatus => ARTIFACT_STATUSES.has(status)
+const isTaskStatus = (status: unknown): status is TaskStatus => typeof status === "string" && TASK_STATUSES.has(status)
+const isArtifactStatus = (status: unknown): status is ArtifactStatus => typeof status === "string" && ARTIFACT_STATUSES.has(status)
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value)
+
+function isListEnvelope(value: unknown): value is ListEnvelope {
+  if (!isRecord(value) || !Array.isArray(value.changes)) return false
+  if (value.status !== undefined && (!Array.isArray(value.status) || !value.status.every((entry) =>
+    isRecord(entry) && (entry.code === undefined || typeof entry.code === "string")))) return false
+  return value.changes.every((change) =>
+    isRecord(change) &&
+    typeof change.name === "string" &&
+    typeof change.lastModified === "string" &&
+    isFiniteNumber(change.completedTasks) &&
+    isFiniteNumber(change.totalTasks) &&
+    isTaskStatus(change.status))
+}
+
+function isStatusEnvelope(value: unknown): value is StatusEnvelope {
+  return isRecord(value) && Array.isArray(value.changes) && value.changes.every((change) =>
+    isRecord(change) &&
+    typeof change.changeName === "string" &&
+    Array.isArray(change.artifacts) &&
+    change.artifacts.every((artifact) =>
+      isRecord(artifact) && typeof artifact.id === "string" && isArtifactStatus(artifact.status)))
+}
 
 /** Fetch `list --json` + `status --all --json` in parallel and join them into proposals, most-current first (CLI sort kept). */
 export async function openspecRunner(
-  { exec = spawnCli, cwd }: { exec?: Exec; cwd?: string } = {},
+  { exec = spawnCli, cwd, status }: { exec?: Exec; cwd?: string; status?: CliStatus } = {},
 ): Promise<FetchResult> {
+  if (status !== undefined && status.kind !== "ok") return { kind: "cli-unavailable" }
   try {
     const [listOut, statusOut] = await Promise.all([
       exec(["list", "--json"], { cwd }),
       exec(["status", "--all", "--json"], { cwd }),
     ])
-    const list = JSON.parse(listOut.stdout) as ListEnvelope
-    const statusAll = JSON.parse(statusOut.stdout) as StatusEnvelope
+    const listValue: unknown = JSON.parse(listOut.stdout)
+    const statusValue: unknown = JSON.parse(statusOut.stdout)
+    if (!isListEnvelope(listValue) || !isStatusEnvelope(statusValue)) throw new Error("malformed CLI JSON shape")
+    const list = listValue
+    const statusAll = statusValue
 
     // `status --all` never errors per contract; a non-zero exit means the CLI is unusable.
     if (statusOut.exitCode !== 0) return { kind: "cli-unavailable" }

@@ -114,6 +114,13 @@ const STATUS_2_0 = JSON.stringify({
 })
 
 describe("openspecRunner", () => {
+  const listChange = { name: "x", completedTasks: 0, totalTasks: 0, lastModified: "2026-12-12T15:30:00.000Z", status: "no-tasks" }
+  const statusChange = { changeName: "x", artifacts: [{ id: "tasks", status: "ready" }] }
+  const asList = (change: unknown) => JSON.stringify({ changes: [change] })
+  const asStatus = (change: unknown) => JSON.stringify({ changes: [change] })
+  const validList = asList(listChange)
+  const validStatus = asStatus(statusChange)
+
   test("joins list and status by name, keeping list order and fields", async () => {
     const result = await openspecRunner({ exec: stubCli(LIST_TWO, STATUS_TWO) })
     expect(result).toEqual({
@@ -165,9 +172,45 @@ describe("openspecRunner", () => {
     expect(await openspecRunner({ exec })).toEqual({ kind: "ok", proposals: [] })
   })
 
+  test("an unavailable startup probe returns before spawning", async () => {
+    let calls = 0
+    const exec: Exec = async () => {
+      calls++
+      return { stdout: LIST_EMPTY, exitCode: 0 }
+    }
+    expect(await openspecRunner({ exec, status: { kind: "cli-unavailable" } })).toEqual({ kind: "cli-unavailable" })
+    expect(calls).toBe(0)
+  })
+
   test("malformed JSON from either call is cli-unavailable", async () => {
     expect(await openspecRunner({ exec: stubCli("✖ Error: not JSON", STATUS_TWO, 1) })).toEqual({ kind: "cli-unavailable" })
     expect(await openspecRunner({ exec: stubCli(LIST_TWO, "internal panic") })).toEqual({ kind: "cli-unavailable" })
+  })
+
+  test.each([
+    { name: "non-object list envelope", list: "null", status: validStatus },
+    { name: "missing list changes", list: "{}", status: validStatus },
+    { name: "non-array list changes", list: '{"changes":{}}', status: validStatus },
+    { name: "non-object list change", list: asList(null), status: validStatus },
+    { name: "non-string list name", list: asList({ ...listChange, name: 1 }), status: validStatus },
+    { name: "non-finite completed tasks", list: asList(listChange).replace('"completedTasks":0', '"completedTasks":1e400'), status: validStatus },
+    { name: "non-number total tasks", list: asList({ ...listChange, totalTasks: "0" }), status: validStatus },
+    { name: "non-string last modified", list: asList({ ...listChange, lastModified: 1 }), status: validStatus },
+    { name: "non-string task status", list: asList({ ...listChange, status: 1 }), status: validStatus },
+    { name: "non-array list status", list: JSON.stringify({ changes: [], status: {} }), status: validStatus },
+    { name: "non-object list status entry", list: JSON.stringify({ changes: [], status: [null] }), status: validStatus },
+    { name: "non-string list status code", list: JSON.stringify({ changes: [], status: [{ code: 1 }] }), status: validStatus },
+    { name: "non-object status envelope", list: validList, status: "null" },
+    { name: "missing status changes", list: validList, status: "{}" },
+    { name: "non-array status changes", list: validList, status: '{"changes":{}}' },
+    { name: "non-object status change", list: validList, status: asStatus(null) },
+    { name: "non-string status change name", list: validList, status: asStatus({ ...statusChange, changeName: 1 }) },
+    { name: "non-array artifacts", list: validList, status: asStatus({ ...statusChange, artifacts: {} }) },
+    { name: "non-object artifact", list: validList, status: asStatus({ ...statusChange, artifacts: [null] }) },
+    { name: "non-string artifact id", list: validList, status: asStatus({ changeName: "x", artifacts: [{ id: 1, status: "ready" }] }) },
+    { name: "non-string artifact status", list: validList, status: asStatus({ changeName: "x", artifacts: [{ id: "tasks", status: 1 }] }) },
+  ])("$name is cli-unavailable", async ({ list, status }) => {
+    expect(await openspecRunner({ exec: stubCli(list, status) })).toEqual({ kind: "cli-unavailable" })
   })
 
   test("spawn failure is cli-unavailable", async () => {

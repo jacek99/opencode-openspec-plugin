@@ -250,6 +250,8 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
   }
 
   const start = async (sessionID: string, changeName: string): Promise<void> => {
+    await seed()
+    if (!enabled) return
     const current = await reclassify()
     if (current === "tier-3") return
     let sessionDir: string
