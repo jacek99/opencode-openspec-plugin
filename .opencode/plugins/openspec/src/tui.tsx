@@ -187,7 +187,7 @@ export function PanelContent(
       <text wrapMode="none" selectable={false} fg={theme.text.base}>{collapsed ? "▶" : "▼"}</text>
       <text wrapMode="none" selectable={false} fg={theme.text.base}><b>OpenSpec</b></text>
       {snapshot.worktrunk === undefined ? null : (
-        <text wrapMode="none" selectable={false} fg={theme.text.muted}><i>(Worktrunk)</i></text>
+        <text wrapMode="none" selectable={false} fg={theme.text.muted}><i>(worktrunk detected)</i></text>
       )}
     </box>
   )
