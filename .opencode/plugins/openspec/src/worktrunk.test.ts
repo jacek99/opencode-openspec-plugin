@@ -210,6 +210,8 @@ type TriggerHarness = {
  spawns: string[]
  warns: [string, unknown][]
  saved: [string, string][]
+ removed: { directory: string; force: boolean }[]
+ cleared: string[]
 }
 
 const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): TriggerHarness => {
@@ -220,6 +222,8 @@ const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): Trig
   spawns: [],
   warns: [],
   saved: [],
+  removed: [],
+  cleared: [],
   deps: {
    ...baseCreateDeps,
    sessionDirectory: () => Promise.resolve(CANONICAL),
@@ -250,6 +254,15 @@ const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): Trig
     harness.saved.push([key, value])
     return Promise.resolve()
    },
+   storageRemove: (key) => {
+    harness.cleared.push(key)
+    return Promise.resolve()
+   },
+   worktreeRemove: (input) => {
+    harness.removed.push(input)
+    return Promise.resolve()
+   },
+   directoryExists: () => true,
    reclassifyMs: 0,
    ...overrides,
   },
@@ -452,5 +465,224 @@ describe("toggle persistence", () => {
       proposals: [],
       worktrunk: "tier-2",
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Removal record, gate, and explicit removal (add-worktree-remove-label)
+const WT_DIR = "/repo/.wt/feature/JIRA-99-x"
+const WT_BRANCH = "feature/JIRA-99-sidebar-tweak"
+const recordJson = (homeDirectory = CANONICAL) =>
+  JSON.stringify({ branch: WT_BRANCH, directory: WT_DIR, changeName: "sidebar-tweak", homeDirectory })
+/** A harness for a session already living in the worktree, with its record persisted. */
+const worktreeHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}, homeDirectory = CANONICAL) =>
+  makeTriggerHarness({
+    directory: WT_DIR,
+    storageGet: (key) =>
+      Promise.resolve(key === `worktrunk:record:${WT_DIR}` ? recordJson(homeDirectory) : undefined),
+    ...overrides,
+  })
+const gateFields = (snapshot: object) => snapshot as { worktrunk?: string; worktrunkRemove?: boolean }
+
+describe("worktree record", () => {
+  test("creation persists branch, directory, change name, and home", async () => {
+    const harness = makeTriggerHarness()
+    const { trigger } = createWorktrunkTrigger(harness.deps)
+    trigger("ses_1", newChangeCommand)
+    await Bun.sleep(0)
+    const record = harness.saved.find(([key]) => key === `worktrunk:record:${WT_DIR}`)
+    expect(record).toBeDefined()
+    expect(JSON.parse(record?.[1] ?? "{}")).toEqual({
+      branch: WT_BRANCH,
+      directory: WT_DIR,
+      changeName: "sidebar-tweak",
+      homeDirectory: CANONICAL,
+    })
+  })
+  test("a failed record save still moves the session and logs", async () => {
+    const harness = makeTriggerHarness({
+      storageSet: (key) =>
+        key.startsWith("worktrunk:record:") ? Promise.reject(new Error("disk full")) : Promise.resolve(),
+    })
+    const { trigger } = createWorktrunkTrigger(harness.deps)
+    trigger("ses_1", newChangeCommand)
+    await Bun.sleep(0)
+    expect(harness.moved).toHaveLength(1)
+    expect(harness.warns.map(([message]) => message)).toContain("OpenSpec worktrunk record save failed")
+  })
+})
+
+describe("removal gate", () => {
+  test("opens when the recorded change is absent from the active list", async () => {
+    const harness = worktreeHarness()
+    const service = createWorktrunkTrigger(harness.deps)
+    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    expect(gateFields(stamped).worktrunkRemove).toBe(true)
+    expect(gateFields(stamped).worktrunk).toBe("tier-2")
+  })
+  test("stays closed while the change is active", async () => {
+    const harness = worktreeHarness()
+    const service = createWorktrunkTrigger(harness.deps)
+    const stamped = await service.stamp({ kind: "ok", proposals: [{ name: "sidebar-tweak" }] })
+    expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
+    expect(gateFields(stamped).worktrunk).toBe("tier-2")
+  })
+  test("never opens without a record", async () => {
+    const harness = makeTriggerHarness({ directory: WT_DIR })
+    const service = createWorktrunkTrigger(harness.deps)
+    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
+  })
+  test("a corrupt record reads as unrecorded", async () => {
+    const harness = worktreeHarness({ storageGet: () => Promise.resolve("not json") })
+    const service = createWorktrunkTrigger(harness.deps)
+    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
+  })
+  test("a record whose directory is gone is cleared and never gates", async () => {
+    const harness = worktreeHarness({ directoryExists: () => false })
+    const service = createWorktrunkTrigger(harness.deps)
+    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
+    expect(harness.cleared).toEqual([`worktrunk:record:${WT_DIR}`])
+  })
+  test("an inactive integration strips both fields", async () => {
+    const harness = worktreeHarness({ wtOnPath: () => false })
+    const service = createWorktrunkTrigger(harness.deps)
+    const stamped = await service.stamp({ kind: "ok", proposals: [], worktrunkRemove: true })
+    expect("worktrunkRemove" in stamped).toBe(false)
+    expect("worktrunk" in stamped).toBe(false)
+  })
+})
+
+describe("remove", () => {
+  test("refuses when no record exists and never moves", async () => {
+    const harness = makeTriggerHarness({ directory: WT_DIR })
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result.ok).toBe(false)
+    expect(harness.moved).toHaveLength(0)
+  })
+  test("tier 2 moves home, runs wt remove, refreshes, and clears the record", async () => {
+    const order: string[] = []
+    const spawns: { args: string[]; cwd?: string }[] = []
+    const harness = worktreeHarness({
+      sessionMove: (input) => {
+        order.push(`move:${input.directory}`)
+        return Promise.resolve(undefined)
+      },
+      wtExec: (args, options) => {
+        order.push("wt")
+        spawns.push({ args, cwd: options?.cwd })
+        return Promise.resolve({ stdout: '{"branch_outcome":"deleted"}', exitCode: 0 })
+      },
+      worktreeRefresh: () => {
+        order.push("refresh")
+        return Promise.resolve()
+      },
+      storageRemove: (key) => {
+        order.push(`clear:${key}`)
+        return Promise.resolve()
+      },
+    })
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x; branch deleted" })
+    expect(order).toEqual([`move:${CANONICAL}`, "wt", "refresh", `clear:worktrunk:record:${WT_DIR}`])
+    expect(spawns).toEqual([{ args: ["remove", WT_BRANCH, "-y", "--format", "json"], cwd: CANONICAL }])
+  })
+  test("tier 1 removes through the host without force", async () => {
+    const order: string[] = []
+    const harness = worktreeHarness({
+      pluginIds: () => Promise.resolve(["worktrunk"]),
+      sessionMove: () => {
+        order.push("move")
+        return Promise.resolve(undefined)
+      },
+      worktreeRemove: (input) => {
+        order.push(`host:${input.directory}:${input.force}`)
+        return Promise.resolve()
+      },
+      storageRemove: (key) => {
+        order.push(`clear:${key}`)
+        return Promise.resolve()
+      },
+    })
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x" })
+    expect(order).toEqual(["move", `host:${WT_DIR}:false`, `clear:worktrunk:record:${WT_DIR}`])
+    expect(harness.spawns).toHaveLength(0)
+  })
+  test("an unmerged branch is reported as kept", async () => {
+    const harness = worktreeHarness({
+      wtExec: () => Promise.resolve({ stdout: '{"branch_outcome":"retained_unmerged"}', exitCode: 0 }),
+    })
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result.ok).toBe(true)
+    expect(result.message).toBe("Removed worktree JIRA-99-x; branch kept (unmerged commits)")
+  })
+  test("a missing home directory falls back to the canonical checkout", async () => {
+    const harness = worktreeHarness(
+      { directoryExists: (directory) => directory !== "/gone" },
+      "/gone",
+    )
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result.ok).toBe(true)
+    expect(harness.moved).toEqual([{ sessionID: "ses_1", directory: CANONICAL }])
+  })
+  test("a failed move aborts before any removal and keeps the record", async () => {
+    const harness = worktreeHarness({
+      sessionMove: () => Promise.reject(new Error("no such session")),
+    })
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain("no such session")
+    expect(harness.spawns).toHaveLength(0)
+    expect(harness.removed).toHaveLength(0)
+    expect(harness.cleared).toHaveLength(0)
+  })
+  test("wt's dirty refusal keeps the worktree and the record", async () => {
+    const harness = worktreeHarness({
+      wtExec: () =>
+        Promise.resolve({ stdout: "", stderr: "✗ Cannot remove worktree: uncommitted changes", exitCode: 1 }),
+    })
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain("wt remove refused:")
+    expect(result.message).toContain("uncommitted changes")
+    expect(harness.cleared).toHaveLength(0)
+  })
+  test("a missing wt binary surfaces as a failure, not a crash", async () => {
+    const harness = worktreeHarness({
+      wtExec: () => Promise.reject(new Error("spawn wt ENOENT")),
+    })
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain("Worktree removal failed:")
+    expect(result.message).toContain("ENOENT")
+    expect(harness.cleared).toHaveLength(0)
+  })
+  test("an inactive integration refuses removal", async () => {
+    const harness = worktreeHarness({ wtOnPath: () => false })
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain("inactive")
+    expect(harness.cleared).toHaveLength(0)
+  })
+  test("a failed record cleanup still reports the successful removal", async () => {
+    const harness = worktreeHarness({
+      storageRemove: () => Promise.reject(new Error("storage gone")),
+    })
+    const service = createWorktrunkTrigger(harness.deps)
+    const result = await service.remove("ses_1")
+    expect(result.ok).toBe(true)
+    expect(harness.warns.map(([message]) => message)).toContain("OpenSpec worktrunk record removal failed")
   })
 })

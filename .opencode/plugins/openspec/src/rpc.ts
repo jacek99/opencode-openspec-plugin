@@ -27,6 +27,33 @@ const enabledSchema: StandardSchemaV1<unknown, { enabled: boolean }> = {
   },
 }
 
+/** Input for the removal RPC: the session to move home before the worktree vanishes. */
+const sessionIdSchema: StandardSchemaV1<unknown, { sessionID: string }> = {
+  "~standard": {
+    version: 1,
+    vendor: "openspec",
+    validate: (value: unknown) => {
+      const sessionID = (value as { sessionID?: unknown } | null)?.sessionID
+      return typeof sessionID === "string" && sessionID.length > 0
+        ? { value: value as { sessionID: string } }
+        : { issues: [{ message: "invalid session id" }] }
+    },
+  },
+}
+/** Passthrough validator for the removal result: the toast text rides the RPC result,
+ * not an event — events are location-scoped and the session has moved home by then. */
+const removalSchema: StandardSchemaV1<unknown, { ok: boolean; message: string }> = {
+  "~standard": {
+    version: 1,
+    vendor: "openspec",
+    validate: (value: unknown) => {
+      const result = value as { ok?: unknown; message?: unknown } | null
+      return typeof result?.ok === "boolean" && typeof result.message === "string"
+        ? { value: value as { ok: boolean; message: string } }
+        : { issues: [{ message: "invalid worktrunk removal output" }] }
+    },
+  },
+}
 export const openspecRpc = Rpc.define({
   id: "openspec",
   methods: {
@@ -40,6 +67,12 @@ export const openspecRpc = Rpc.define({
     toggleWorktrunk: {
       input: {},
       output: enabledSchema,
+    },
+    // Moves the session home, removes the recorded worktree, republishes; the result
+    // carries the success/failure toast text back to the clicking panel.
+    removeWorktrunk: {
+      input: sessionIdSchema,
+      output: removalSchema,
     },
   },
   events: {

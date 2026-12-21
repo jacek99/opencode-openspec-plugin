@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { Plugin } from "@opencode/plugin/effect"
 import { Effect } from "effect"
 import { createPromptHandler, createSessionBinder } from "./skills.ts"
@@ -46,6 +47,16 @@ export default Plugin.define({
               const snapshot = yield* Effect.promise(() => worktrunk.stamp(poller.snapshot()))
               yield* Effect.orDie(registration.events.emit("updated", { snapshot }))
               return { enabled }
+            }),
+          // The click's session moves home before the worktree is removed; the panel gets
+          // its toast text from the result and every location republishes at once.
+          removeWorktrunk: (input) =>
+            Effect.gen(function* () {
+              const result = yield* Effect.promise(() => worktrunk.remove(input.sessionID))
+              yield* Effect.promise(() => poller.ready)
+              const snapshot = yield* Effect.promise(() => worktrunk.stamp(poller.snapshot()))
+              yield* Effect.orDie(registration.events.emit("updated", { snapshot }))
+              return result
             }),
         }),
       )
@@ -130,6 +141,16 @@ export default Plugin.define({
         storageGet: (key) =>
           Effect.runPromise(ctx.storage.get(key)).then((value) => (typeof value === "string" ? value : undefined)),
         storageSet: (key, value) => Effect.runPromise(ctx.storage.set(key, value)).then(() => undefined),
+        storageRemove: (key) => Effect.runPromise(ctx.storage.remove(key)),
+        worktreeRemove: (input) =>
+          Effect.runPromise(
+            ctx.worktree.remove({
+              projectID: ctx.location.project.id,
+              directory: input.directory as typeof ctx.location.directory,
+              force: input.force,
+            }),
+          ),
+        directoryExists: (directory) => existsSync(directory),
       })
       const onToolEvent = createToolEventHandler({
         directory: ctx.location.directory,

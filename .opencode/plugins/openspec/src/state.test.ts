@@ -226,6 +226,13 @@ describe("isSnapshot", () => {
     expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-3" })).toBe(false)
   })
 
+  test("accepts the removal gate flag only as true or absent", () => {
+    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-2", worktrunkRemove: true })).toBe(true)
+    expect(isSnapshot({ kind: "ok", proposals: [] })).toBe(true)
+    expect(isSnapshot({ kind: "ok", proposals: [], worktrunkRemove: false })).toBe(false)
+    expect(isSnapshot({ kind: "ok", proposals: [], worktrunkRemove: "yes" })).toBe(false)
+  })
+
   test("rejects malformed kinds, proposals, and activity values", () => {
     expect(isSnapshot(null)).toBe(false)
     expect(isSnapshot({ kind: "ok" })).toBe(false)

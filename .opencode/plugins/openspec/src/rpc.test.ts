@@ -42,4 +42,27 @@ describe("rpc snapshot schema (Standard Schema)", () => {
     expect(await eventSchema.validate({ snapshot: { kind: "ok" } })).toHaveProperty("issues")
     expect(await eventSchema.validate({})).toHaveProperty("issues")
   })
+  test("an ok snapshot carrying the removal gate flag passes through", async () => {
+    const gated: Snapshot = { ...full, worktrunk: "tier-2", worktrunkRemove: true }
+    expect(await output.validate(gated)).toEqual({ value: gated })
+  })
+})
+
+describe("rpc removeWorktrunk schemas", () => {
+  const input = openspecRpc.methods.removeWorktrunk.input["~standard"]
+  const removal = openspecRpc.methods.removeWorktrunk.output["~standard"]
+  test("a non-empty session id passes; missing or empty is rejected", async () => {
+    expect(await input.validate({ sessionID: "ses_1" })).toEqual({ value: { sessionID: "ses_1" } })
+    expect(await input.validate({ sessionID: "" })).toHaveProperty("issues")
+    expect(await input.validate({})).toHaveProperty("issues")
+    expect(await input.validate(null)).toHaveProperty("issues")
+  })
+  test("success and failure results pass through unchanged", async () => {
+    const ok = { ok: true, message: "Removed worktree JIRA-99-x; branch deleted" }
+    const refused = { ok: false, message: "wt remove refused: uncommitted changes — worktree kept" }
+    expect(await removal.validate(ok)).toEqual({ value: ok })
+    expect(await removal.validate(refused)).toEqual({ value: refused })
+    expect(await removal.validate({ ok: "yes", message: 1 })).toHaveProperty("issues")
+    expect(await removal.validate({})).toHaveProperty("issues")
+  })
 })
