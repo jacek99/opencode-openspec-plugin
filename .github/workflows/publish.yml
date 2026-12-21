@@ -25,6 +25,10 @@ jobs:
       - run: mise exec -- bun install
       - run: mise exec -- bun test
       - run: mise exec -- bun tsc --noEmit
+      # Fails when the release's prerelease flag and its tag disagree, before
+      # anything reaches npm.
+      - name: Guard prerelease tag agreement
+        run: mise exec -- bun run src/prerelease-tag.ts "${{ github.event.release.tag_name }}" "${{ github.event.release.prerelease }}"
       # Fails on a release tag that is not a version, before anything reaches npm.
       - name: Stamp the release version
         env:
