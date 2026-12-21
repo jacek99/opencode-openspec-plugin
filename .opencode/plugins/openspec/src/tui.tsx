@@ -224,6 +224,9 @@ export function PanelContent(
         // Gated server-side: the change has left the active list. Click moves the session
         // home and removes the worktree; the outcome arrives as a toast via the RPC result.
         <text wrapMode="none" selectable={false} fg={successBase(theme)} onMouseDown={onRemoveWorktrunk}>Remove worktrunk git worktree</text>
+      ) : snapshot.worktrunkBlocked === true ? (
+        // Archived, but the worktree still has uncommitted or unpushed work: muted and inert.
+        <text wrapMode="none" selectable={false} fg={theme.text.muted}>{"(commit & push to enable worktree removal)"}</text>
       ) : null}
       {activityRow(snapshot.activity, theme)}
       {snapshot.proposals.length === 0 ? (

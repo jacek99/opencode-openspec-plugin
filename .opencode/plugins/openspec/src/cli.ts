@@ -8,14 +8,19 @@ export const spawnCli: Exec = async (args, options) => {
   return { stdout, exitCode }
 }
 
-/** Same shape as spawnCli for the worktrunk CLI (D4): pinned cwd, piped stdout, exit code. */
-export const spawnWt: Exec = async (args, options) => {
-  const proc = Bun.spawn(["wt", ...args], { stdout: "pipe", stderr: "pipe", cwd: options?.cwd })
+/** Same shape as spawnCli, for a CLI whose refusals matter (D4): pinned cwd, piped stdout
+ * and stderr, exit code. */
+const spawnPiped = (command: string): Exec => async (args, options) => {
+  const proc = Bun.spawn([command, ...args], { stdout: "pipe", stderr: "pipe", cwd: options?.cwd })
   const stdout = await new Response(proc.stdout).text()
   const stderr = await new Response(proc.stderr).text()
   const exitCode = await proc.exited
   return { stdout, stderr, exitCode }
 }
+
+export const spawnWt = spawnPiped("wt")
+/** The removal gate's `git status` runs in the recorded worktree. */
+export const spawnGit = spawnPiped("git")
 
 export type CliStatus = { kind: "ok"; version: string } | { kind: "cli-unavailable" }
 

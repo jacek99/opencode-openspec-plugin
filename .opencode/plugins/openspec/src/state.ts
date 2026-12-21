@@ -40,9 +40,9 @@ export type ProposalView = {
 }
 
 export type Snapshot =
-  | { kind: "ok"; proposals: ProposalView[]; activity?: ActivityPhase; worktrunk?: WorktrunkTier; worktrunkRemove?: true }
-  | { kind: "no-root"; worktrunk?: WorktrunkTier; worktrunkRemove?: true }
-  | { kind: "cli-unavailable"; worktrunk?: WorktrunkTier; worktrunkRemove?: true }
+  | { kind: "ok"; proposals: ProposalView[]; activity?: ActivityPhase; worktrunk?: WorktrunkTier; worktrunkRemove?: true; worktrunkBlocked?: true }
+  | { kind: "no-root"; worktrunk?: WorktrunkTier; worktrunkRemove?: true; worktrunkBlocked?: true }
+  | { kind: "cli-unavailable"; worktrunk?: WorktrunkTier; worktrunkRemove?: true; worktrunkBlocked?: true }
 
 /** Runtime shape check at the RPC trust boundary, shared by the schema validators (rpc.ts)
  * and the TUI store: a malformed value must never reach `snapshot.proposals.length`.
@@ -57,6 +57,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
   const worktrunk = (value as { worktrunk?: unknown }).worktrunk
   const worktrunkRemove = (value as { worktrunkRemove?: unknown }).worktrunkRemove
   if (worktrunkRemove !== undefined && worktrunkRemove !== true) return false
+  const worktrunkBlocked = (value as { worktrunkBlocked?: unknown }).worktrunkBlocked
+  if (worktrunkBlocked !== undefined && worktrunkBlocked !== true) return false
   return worktrunk === undefined || worktrunk === "tier-1" || worktrunk === "tier-2"
 }
 

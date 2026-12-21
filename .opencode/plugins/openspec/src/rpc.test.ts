@@ -45,6 +45,8 @@ describe("rpc snapshot schema (Standard Schema)", () => {
   test("an ok snapshot carrying the removal gate flag passes through", async () => {
     const gated: Snapshot = { ...full, worktrunk: "tier-2", worktrunkRemove: true }
     expect(await output.validate(gated)).toEqual({ value: gated })
+    const blocked: Snapshot = { ...full, worktrunk: "tier-2", worktrunkBlocked: true }
+    expect(await output.validate(blocked)).toEqual({ value: blocked })
   })
 })
 

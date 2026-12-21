@@ -1,4 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, test } from "bun:test"
+import { spawnGit, type Exec } from "./cli.ts"
 import type { Snapshot } from "./state.ts"
 import {
  branchFor,
@@ -8,6 +12,7 @@ import {
  createWorktrunkTrigger,
  folderName,
  parseWtDirectory,
+ removalSafe,
  scanIssueId,
  underCanonical,
  type CreateDeps,
@@ -202,6 +207,10 @@ describe("underCanonical", () => {
 // ---------------------------------------------------------------------------
 // Trigger flow fakes (D1, D6, D9)
 
+// Verbatim `git status --porcelain=v1 --branch --untracked-files=normal` output; git ends
+// every line with a newline and the exec returns stdout untrimmed.
+const CLEAN_PUSHED = "## feature/x...origin/feature/x\n"
+
 type TriggerHarness = {
  deps: WorktrunkTriggerDeps
  moved: { sessionID: string; directory: string }[]
@@ -263,6 +272,7 @@ const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): Trig
     return Promise.resolve()
    },
    directoryExists: () => true,
+   gitStatus: () => Promise.resolve({ stdout: CLEAN_PUSHED, exitCode: 0 }),
    reclassifyMs: 0,
    ...overrides,
   },
@@ -511,7 +521,72 @@ const worktreeHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}, homeDire
       Promise.resolve(key === `worktrunk:record:${WT_DIR}` ? recordJson(homeDirectory) : undefined),
     ...overrides,
   })
-const gateFields = (snapshot: object) => snapshot as { worktrunk?: string; worktrunkRemove?: boolean }
+const gateFields = (snapshot: object) => snapshot as { worktrunk?: string; worktrunkRemove?: boolean; worktrunkBlocked?: boolean }
+
+/** A gitStatus fake that records every call; it answers one fixed output. */
+const gitFake = (stdout = CLEAN_PUSHED, exitCode = 0) => {
+  const calls: { args: string[]; cwd?: string }[] = []
+  const exec: Exec = (args, options) => {
+    calls.push({ args, cwd: options?.cwd })
+    return Promise.resolve({ stdout, exitCode })
+  }
+  return { calls, exec }
+}
+
+describe("removalSafe", () => {
+  test("clean and pushed headers pass: gone and behind count as pushed, `ahead` only in the suffix", () => {
+    expect(removalSafe(CLEAN_PUSHED)).toBe(true)
+    expect(removalSafe("## feature/x...origin/feature/x [gone]\n")).toBe(true)
+    expect(removalSafe("## feature/x...origin/feature/x [behind 2]\n")).toBe(true)
+    // A branch may be named `ahead` — only the bracket suffix decides.
+    expect(removalSafe("## ahead-x...origin/ahead-x\n")).toBe(true)
+  })
+
+  test("never-pushed, ahead, dirty, detached, and unusable output fail", () => {
+    expect(removalSafe("## feature/x\n")).toBe(false)
+    expect(removalSafe("## feature/x...origin/feature/x [ahead 1]\n")).toBe(false)
+    expect(removalSafe("## feature/x...origin/feature/x [ahead 1, behind 2]\n")).toBe(false)
+    expect(removalSafe(`${CLEAN_PUSHED} M a\n`)).toBe(false)
+    expect(removalSafe(`${CLEAN_PUSHED}M  a\n`)).toBe(false)
+    expect(removalSafe(`${CLEAN_PUSHED}?? b\n`)).toBe(false)
+    expect(removalSafe("## HEAD (no branch)\n")).toBe(false)
+    expect(removalSafe("")).toBe(false)
+    expect(removalSafe("fatal: not a git repository\n")).toBe(false)
+  })
+
+  test("real git through spawnGit: ignored files keep the gate open, untracked files close it", async () => {
+    const git = async (cwd: string, args: string[]): Promise<string> => {
+      const proc = Bun.spawn(["git", "-C", cwd, ...args], { stdout: "pipe", stderr: "pipe" })
+      const stdout = await new Response(proc.stdout).text()
+      expect(await proc.exited).toBe(0)
+      return stdout
+    }
+    const remote = mkdtempSync(join(tmpdir(), "wt-gate-remote-"))
+    const worktree = mkdtempSync(join(tmpdir(), "wt-gate-worktree-"))
+    await git(remote, ["init", "--bare"])
+    await git(worktree, ["init", "-b", "feature/x"])
+    mkdirSync(join(worktree, "node_modules"))
+    writeFileSync(join(worktree, "node_modules", "dep.js"), "")
+    writeFileSync(join(worktree, ".gitignore"), "node_modules/\n")
+    await git(worktree, ["add", "."])
+    await git(worktree, ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-m", "init"])
+    await git(worktree, ["remote", "add", "origin", remote])
+    await git(worktree, ["push", "-q", "-u", "origin", "feature/x"])
+    // A local config must not hide untracked work: the explicit flag wins over it.
+    await git(worktree, ["config", "status.showUntrackedFiles", "no"])
+    // The production exec, pinned to the worktree — the call stamp() makes.
+    const status = async () => {
+      const out = await spawnGit(["status", "--porcelain=v1", "--branch", "--untracked-files=normal"], { cwd: worktree })
+      expect(out.exitCode).toBe(0)
+      return out.stdout
+    }
+    expect(removalSafe(await status())).toBe(true)
+    writeFileSync(join(worktree, "untracked.txt"), "")
+    expect(removalSafe(await status())).toBe(false)
+    rmSync(remote, { recursive: true, force: true })
+    rmSync(worktree, { recursive: true, force: true })
+  })
+})
 
 describe("worktree record", () => {
   test("creation persists branch, directory, change name, and home", async () => {
@@ -554,6 +629,7 @@ describe("removal gate", () => {
     const service = createWorktrunkTrigger(harness.deps)
     const stamped = await service.stamp({ kind: "ok", proposals: [{ name: "sidebar-tweak" }] })
     expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
+    expect(gateFields(stamped).worktrunkBlocked).toBeUndefined()
     expect(gateFields(stamped).worktrunk).toBe("tier-2")
   })
   test("never opens without a record", async () => {
@@ -575,11 +651,64 @@ describe("removal gate", () => {
     expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
     expect(harness.cleared).toEqual([`worktrunk:record:${WT_DIR}`])
   })
-  test("an inactive integration strips both fields", async () => {
+  test("uncommitted or unpushed work keeps the gate closed and raises the blocked hint", async () => {
+    const outputs = [
+      `${CLEAN_PUSHED}?? notes.md\n`,
+      `${CLEAN_PUSHED} M a\n`,
+      `${CLEAN_PUSHED}M  a\n`,
+      "## feature/x...origin/feature/x [ahead 1]\n",
+      "## feature/x\n",
+    ]
+    for (const stdout of outputs) {
+      const service = createWorktrunkTrigger(worktreeHarness({ gitStatus: gitFake(stdout).exec }).deps)
+      const stamped = await service.stamp({ kind: "ok", proposals: [] })
+      expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
+      expect(gateFields(stamped).worktrunkBlocked).toBe(true)
+    }
+  })
+  test("a deleted remote branch counts as pushed and opens the gate", async () => {
+    const service = createWorktrunkTrigger(worktreeHarness({ gitStatus: gitFake("## feature/x...origin/feature/x [gone]\n").exec }).deps)
+    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    expect(gateFields(stamped).worktrunkRemove).toBe(true)
+    expect(gateFields(stamped).worktrunkBlocked).toBeUndefined()
+  })
+  test("git status runs in the recorded worktree once the change is archived", async () => {
+    const git = gitFake()
+    await createWorktrunkTrigger(worktreeHarness({ gitStatus: git.exec }).deps).stamp({ kind: "ok", proposals: [] })
+    expect(git.calls).toEqual([{ args: ["status", "--porcelain=v1", "--branch", "--untracked-files=normal"], cwd: WT_DIR }])
+  })
+  test("git status never runs while the change is active, unrecorded, or the directory is gone", async () => {
+    const git = gitFake()
+    const cases = [
+      [worktreeHarness({ gitStatus: git.exec }), { kind: "ok", proposals: [{ name: "sidebar-tweak" }] }],
+      [makeTriggerHarness({ directory: WT_DIR, gitStatus: git.exec }), { kind: "ok", proposals: [] }],
+      [worktreeHarness({ directoryExists: () => false, gitStatus: git.exec }), { kind: "ok", proposals: [] }],
+    ] as const
+    for (const [harness, snapshot] of cases) {
+      const stamped = await createWorktrunkTrigger(harness.deps).stamp(snapshot)
+      expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
+    }
+    expect(git.calls).toEqual([])
+  })
+  test("a nonzero or rejected git status keeps the gate closed; a rejection also logs", async () => {
+    const failing = createWorktrunkTrigger(worktreeHarness({ gitStatus: gitFake("", 128).exec }).deps)
+    expect(gateFields(await failing.stamp({ kind: "ok", proposals: [] })).worktrunkBlocked).toBe(true)
+    const rejecting = worktreeHarness({ gitStatus: () => Promise.reject(new Error("git not found")) })
+    const stamped = await createWorktrunkTrigger(rejecting.deps).stamp({ kind: "ok", proposals: [] })
+    expect(gateFields(stamped).worktrunkBlocked).toBe(true)
+    expect(rejecting.warns.map(([message]) => message)).toContain("OpenSpec worktrunk git status failed")
+  })
+  test("a stale blocked hint is stripped once the gate opens", async () => {
+    const stamped = await createWorktrunkTrigger(worktreeHarness().deps).stamp({ kind: "ok", proposals: [], worktrunkBlocked: true })
+    expect(gateFields(stamped).worktrunkRemove).toBe(true)
+    expect("worktrunkBlocked" in stamped).toBe(false)
+  })
+  test("an inactive integration strips every gate field", async () => {
     const harness = worktreeHarness({ wtOnPath: () => false })
     const service = createWorktrunkTrigger(harness.deps)
-    const stamped = await service.stamp({ kind: "ok", proposals: [], worktrunkRemove: true })
+    const stamped = await service.stamp({ kind: "ok", proposals: [], worktrunkRemove: true, worktrunkBlocked: true })
     expect("worktrunkRemove" in stamped).toBe(false)
+    expect("worktrunkBlocked" in stamped).toBe(false)
     expect("worktrunk" in stamped).toBe(false)
   })
 })
