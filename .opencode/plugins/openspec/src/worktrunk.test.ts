@@ -880,7 +880,7 @@ describe("remove", () => {
         description: "Executing git pull to refresh upstream changes...",
       },
     ])
-    expect(git.calls).toContainEqual({ args: ["pull", "--ff-only"], cwd: CANONICAL })
+    expect(git.calls).toContainEqual({ args: ["pull", "--no-rebase", "--ff-only"], cwd: CANONICAL })
   })
   test("the refresh runs detached: the removal resolves before any notice or pull", async () => {
     const git = jobGit()
