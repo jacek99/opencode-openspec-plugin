@@ -107,11 +107,12 @@ export function deriveState(
 ): Snapshot {
   if (fetch.kind !== "ok") return fetch
   const newest = new Map<string, LiveMark>()
+  const fetchedNames = new Set(fetch.proposals.map((proposal) => proposal.name))
   let head: LiveMark | undefined
   for (const mark of marks) {
     const seen = newest.get(mark.name)
     if (seen === undefined || mark.at > seen.at) newest.set(mark.name, mark)
-    if (head === undefined || mark.at > head.at) head = mark
+    if (fetchedNames.has(mark.name) && (head === undefined || mark.at > head.at)) head = mark
   }
   return {
     kind: "ok",

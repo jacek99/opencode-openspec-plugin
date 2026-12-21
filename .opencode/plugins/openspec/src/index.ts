@@ -55,7 +55,7 @@ export default Plugin.define({
       const marksKey = `marks:${ctx.location.directory}`
       poller = startPoller({
         // The service daemon's cwd is $HOME, not the project — every CLI spawn is pinned to it.
-        fetch: () => openspecRunner({ cwd: ctx.location.directory }),
+        fetch: () => openspecRunner({ cwd: ctx.location.directory, status }),
         loadMarks: () =>
           Effect.runPromise(
             ctx.storage.get(marksKey).pipe(

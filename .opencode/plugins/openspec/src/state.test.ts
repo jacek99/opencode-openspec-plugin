@@ -176,11 +176,11 @@ describe("deriveState mark overlays", () => {
     expect(okViews(newer)[0]!.state).toBe("archiving")
   })
 
-  test("a mark for a change absent from the fetch adds no row and flags nothing", () => {
+  test("only absent marks fall back to the first proposal", () => {
     const result = deriveState(fetchOk(proposal()), [mark("ghost-change", "archiving")])
     expect(okViews(result)).toHaveLength(1)
     expect(okViews(result)[0]!.name).toBe("add-rate-limit")
-    expect(okViews(result)[0]!.mostCurrent).toBe(false)
+    expect(okViews(result)[0]!.mostCurrent).toBe(true)
   })
 })
 
@@ -198,6 +198,18 @@ describe("deriveState most-current and activity", () => {
       [mark("beta", "verifying")],
     )
     expect(okViews(result).map((view) => view.mostCurrent)).toEqual([false, true])
+  })
+
+  test("a newer absent mark does not hide an older matching mark", () => {
+    const result = deriveState(
+      fetchOk(proposal({ name: "add-ci" }), proposal({ name: "add-auth" })),
+      [mark("add-ci", "verifying", 10), mark("ghost-change", "archiving", 20)],
+    )
+    expect(okViews(result).map((view) => view.mostCurrent)).toEqual([true, false])
+  })
+
+  test("an empty fetch with an absent mark flags nothing", () => {
+    expect(deriveState(fetchOk(), [mark("ghost-change", "archiving")])).toEqual({ kind: "ok", proposals: [] })
   })
 
   test("a detached activity rides the snapshot once, when given", () => {

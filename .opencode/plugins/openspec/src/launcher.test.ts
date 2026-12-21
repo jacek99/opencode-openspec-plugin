@@ -31,14 +31,14 @@ describe("promptPayload", () => {
   })
 })
 
-const harness = () => {
+const harness = (respond: (input: LauncherPromptInput) => Promise<unknown> = () => Promise.resolve({})) => {
   const prompts: LauncherPromptInput[] = []
   let sessionStatus: "idle" | "running" = "idle"
   const deps = (): LauncherDeps => ({
     sessionID: "ses-1",
     prompt: (input) => {
       prompts.push(input)
-      return Promise.resolve({})
+      return respond(input)
     },
     status: () => sessionStatus,
   })
@@ -56,11 +56,12 @@ describe("createReadyActionLauncher", () => {
     ])
   })
 
-  test("running queues once per (verb, change) pair", () => {
+  test("running queues once per (verb, change) pair, including after acceptance", async () => {
     const { prompts, deps, setStatus } = harness()
     const launcher = createReadyActionLauncher(deps())
     setStatus("running")
     launcher(APPLY, "add-ci")
+    await Bun.sleep(0)
     launcher(APPLY, "add-ci")
     expect(prompts).toEqual([
       {
@@ -70,6 +71,46 @@ describe("createReadyActionLauncher", () => {
         delivery: "queue",
       },
     ])
+  })
+
+  test("a rejected queued launch retries on the next idle click", async () => {
+    let rejectQueue!: (reason?: unknown) => void
+    const queuedRequest = new Promise<unknown>((_, reject) => { rejectQueue = reject })
+    let calls = 0
+    const { prompts, deps, setStatus } = harness(() => {
+      calls++
+      return calls === 1 ? queuedRequest : Promise.resolve({})
+    })
+    const launcher = createReadyActionLauncher(deps())
+    setStatus("running")
+    launcher(APPLY, "add-ci")
+    rejectQueue(new Error("queue rejected"))
+    await expect(queuedRequest).rejects.toThrow("queue rejected")
+    setStatus("idle")
+    launcher(APPLY, "add-ci")
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toEqual({ sessionID: "ses-1", text: "openspec apply add-ci", skills: [{ id: "openspec-apply-change" }] })
+  })
+
+  test("a stale rejection preserves a newer queued launch", async () => {
+    const requests: Promise<unknown>[] = []
+    const rejections: ((reason?: unknown) => void)[] = []
+    const { prompts, deps, setStatus } = harness(() => {
+      const request = new Promise<unknown>((_, reject) => { rejections.push(reject) })
+      requests.push(request)
+      return request
+    })
+    const launcher = createReadyActionLauncher(deps())
+    setStatus("running")
+    launcher(APPLY, "add-ci")
+    setStatus("idle")
+    launcher(APPLY, "add-ci") // expire the older request without launching
+    setStatus("running")
+    launcher(APPLY, "add-ci") // queue a newer request for the same pair
+    rejections[0](new Error("stale rejection"))
+    await expect(requests[0]).rejects.toThrow("stale rejection")
+    launcher(APPLY, "add-ci")
+    expect(prompts).toHaveLength(2)
   })
 
   test("an idle click on a still-keyed pair no-ops and expires the key", () => {
