@@ -29,14 +29,16 @@ type SnapshotRpc = {
  * RPC outputs arrive as unknown; Standard Schema validators (rpc.ts) plus isSnapshot guard the boundary. */
 export function createSnapshotStore(
   rpc: SnapshotRpc,
-  { retryMs = 2000, location, onWorktrunkToast }: { retryMs?: number; location?: LocationRef; onWorktrunkToast?: (folder: string) => void } = {},
+  { retryMs = 2000, getLocation, onWorktrunkToast }: { retryMs?: number; getLocation?: () => LocationRef | undefined; onWorktrunkToast?: (folder: string) => void } = {},
 ) {
   const [snapshot, setSnapshot] = createSignal<Snapshot | null>(null)
   let superseded = false
   let stopped = false
   let retry: ReturnType<typeof setTimeout> | undefined
-  const sameLocation = (event: { location?: LocationRef }) =>
-    !!event.location && !!location && event.location.directory === location.directory
+  const sameLocation = (event: { location?: LocationRef }) => {
+    const current = getLocation?.()
+    return !!event.location && !!current && event.location.directory === current.directory
+  }
   const unsubscribeSnapshot = rpc.events.on("updated", (event) => {
     if (!sameLocation(event)) return
     const value: unknown = event.data?.snapshot
@@ -57,8 +59,9 @@ export function createSnapshotStore(
   const fetchOnce = () => {
     // Dispatch is project-scoped: without the location ref the daemon resolves the call
     // under its own cwd and the RPC reads as unavailable forever.
+    const current = getLocation?.()
     rpc
-      .get({}, { location })
+      .get({}, { location: current })
       .then((value) => {
         if (superseded) return
         if (isSnapshot(value)) setSnapshot(value)
@@ -291,7 +294,7 @@ export default Plugin.define({
     const [sidebarMounts, setSidebarMounts] = createSignal(0)
     const sidebarOnScreen = () => sidebarMounts() > 0
     const store = createSnapshotStore(context.client.rpc(openspecRpc), {
-    location: context.location,
+    getLocation: () => context.location,
     onWorktrunkToast: (folder) =>
       context.ui.toast.show({ message: `Creating worktree ${folder}`, duration: 3000 }),
   })

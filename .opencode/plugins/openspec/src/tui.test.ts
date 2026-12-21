@@ -62,7 +62,7 @@ describe("createSnapshotStore", () => {
 
   test("an update landing while get() is pending wins over its result", async () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc, { location: ownLocation })
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation })
     rpc.emit(okSnapshot("newer"), ownLocation)
     rpc.resolveGet(okSnapshot("older"))
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -72,34 +72,34 @@ describe("createSnapshotStore", () => {
     test("a toast event on the store's own location reaches the callback", () => {
       const rpc = fakeRpc()
       const folders: string[] = []
-      createSnapshotStore(rpc, { location: ownLocation, onWorktrunkToast: (folder) => folders.push(folder) })
+      createSnapshotStore(rpc, { getLocation: () => ownLocation, onWorktrunkToast: (folder) => folders.push(folder) })
       rpc.emitToast("x-1", ownLocation)
       expect(folders).toEqual(["x-1"])
     })
     test("a toast event from another directory is ignored", () => {
       const rpc = fakeRpc()
       const folders: string[] = []
-      createSnapshotStore(rpc, { location: ownLocation, onWorktrunkToast: (folder) => folders.push(folder) })
+      createSnapshotStore(rpc, { getLocation: () => ownLocation, onWorktrunkToast: (folder) => folders.push(folder) })
       rpc.emitToast("foreign", foreignLocation)
       expect(folders).toEqual([])
     })
     test("a toast event without a folder payload is ignored", () => {
       const rpc = fakeRpc()
       const folders: string[] = []
-      createSnapshotStore(rpc, { location: ownLocation, onWorktrunkToast: (folder) => folders.push(folder) })
+      createSnapshotStore(rpc, { getLocation: () => ownLocation, onWorktrunkToast: (folder) => folders.push(folder) })
       rpc.emit(okSnapshot("unrelated"), ownLocation)
       expect(folders).toEqual([])
     })
   })
   test("an event from the store's own directory is applied", () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc, { location: ownLocation })
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation })
     rpc.emit(okSnapshot("own"), ownLocation)
     expect(store.snapshot()).toEqual(okSnapshot("own"))
   })
   test("an event from another directory is ignored while get() is pending", async () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc, { location: ownLocation })
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation })
     rpc.emit(okSnapshot("foreign"), foreignLocation)
     rpc.resolveGet(okSnapshot("own"))
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -107,7 +107,7 @@ describe("createSnapshotStore", () => {
   })
   test("an event without a location is ignored", () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc, { location: ownLocation })
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation })
     rpc.emit(okSnapshot("unknown"))
     expect(store.snapshot()).toBeNull()
   })
@@ -116,6 +116,45 @@ describe("createSnapshotStore", () => {
     const store = createSnapshotStore(rpc)
     rpc.emit(okSnapshot("located"), ownLocation)
     expect(store.snapshot()).toBeNull()
+  })
+
+  test("a location change re-binds the store: the next event for the new directory applies", () => {
+    const rpc = fakeRpc()
+    let current = ownLocation
+    const store = createSnapshotStore(rpc, { getLocation: () => current })
+    rpc.emit(okSnapshot("pre-move"), ownLocation)
+    expect(store.snapshot()).toEqual(okSnapshot("pre-move"))
+    current = { directory: "/tmp/opencode/project.worktree" as LocationRef["directory"] }
+    const moved = { ...okSnapshot("post-move"), worktrunk: "tier-2" as const }
+    rpc.emit(moved, current)
+    expect(store.snapshot()).toEqual(moved)
+    rpc.emit(okSnapshot("foreign"), foreignLocation)
+    rpc.emit(okSnapshot("unlocated"))
+    expect(store.snapshot()).toEqual(moved)
+  })
+
+  test("get() dispatches to the current directory after the location changes", async () => {
+    let current = ownLocation
+    const seen: Array<LocationRef | undefined> = []
+    const moved = { ...okSnapshot("moved"), worktrunk: "tier-2" as const }
+    let gate = false
+    const store = createSnapshotStore(
+      {
+        get: (_input: unknown, options?: { location?: LocationRef }) => {
+          seen.push(options?.location)
+          return gate ? Promise.resolve(moved) : Promise.reject(new Error("rpc.unavailable"))
+        },
+        events: { on: () => () => {} },
+      },
+      { getLocation: () => current, retryMs: 1 },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(seen[0]).toEqual(ownLocation)
+    current = { directory: "/tmp/opencode/project.worktree" as LocationRef["directory"] }
+    gate = true
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(seen[seen.length - 1]).toEqual(current)
+    expect(store.snapshot()).toEqual(moved)
   })
 
   test("without a competing update, the get() result initializes the signal", async () => {
@@ -137,7 +176,7 @@ describe("createSnapshotStore", () => {
         },
         events: { on: () => () => {} },
       },
-      { location },
+      { getLocation: () => location },
     )
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(calls).toEqual([{ location }])
@@ -155,7 +194,7 @@ describe("createSnapshotStore", () => {
 
   test("a malformed event payload is ignored; a later valid event still populates", () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc, { location: ownLocation })
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation })
     rpc.emit({ kind: "ok" } as Snapshot, ownLocation)
     expect(store.snapshot()).toBeNull()
     rpc.emit(okSnapshot("good"), ownLocation)
@@ -164,7 +203,7 @@ describe("createSnapshotStore", () => {
 
   test("a malformed event leaves the in-flight get alive to populate", async () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc, { location: ownLocation })
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation })
     rpc.emit({ kind: "ok" } as Snapshot, ownLocation)
     rpc.resolveGet(okSnapshot("from-get"))
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -173,7 +212,7 @@ describe("createSnapshotStore", () => {
 
   test("a foreign event during retry backoff leaves the retry alive", async () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc, { location: ownLocation, retryMs: 1 })
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation, retryMs: 1 })
     rpc.rejectGet(new Error("rpc.unavailable"))
     await new Promise((resolve) => setTimeout(resolve, 0))
     rpc.emit(okSnapshot("foreign"), foreignLocation)
@@ -219,7 +258,7 @@ describe("createSnapshotStore", () => {
 
   test("unsubscribe stops further updates", () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc, { location: ownLocation })
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation })
     store.unsubscribe()
     rpc.emit(okSnapshot("after"), ownLocation)
     expect(store.snapshot()).toBeNull()

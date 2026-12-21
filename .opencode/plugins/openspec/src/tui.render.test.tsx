@@ -3,7 +3,7 @@ import { testRender } from "@opentui/solid"
 import type { LocationRef } from "@opencode/client"
 import { createTextAttributes, RGBA } from "@opentui/core"
 import { createSignal, Show, type JSX } from "solid-js"
-import TuiPlugin, { FooterContent, PanelContent } from "./tui.tsx"
+import TuiPlugin, { FooterContent, PanelContent, createSnapshotStore } from "./tui.tsx"
 
 type Context = Parameters<typeof TuiPlugin.setup>[0]
 import type { ProposalView, Snapshot } from "./state.ts"
@@ -289,6 +289,59 @@ describe("worktrunk title marker", () => {
     expect(expanded.captureCharFrame()).not.toContain("(Worktrunk)")
     const collapsed = await renderPanel(ok([view({ name: "add-ci", mostCurrent: true })]), true)
     expect(collapsed.captureCharFrame()).not.toContain("(Worktrunk)")
+  })
+})
+
+describe("location change", () => {
+  const mainLocation = { directory: "/tmp/opencode/project" }
+  const worktreeLocation = { directory: "/tmp/opencode/worktree" }
+
+  test("a worktrunk move re-renders the new snapshot's rows and marker without re-setup", async () => {
+    const handlers: Array<(event: { data: Record<string, unknown>; location?: LocationRef }) => void> = []
+    // The initial get is rejected (host races the plugin load); stamped events drive every frame.
+    let current: LocationRef = mainLocation
+    const store = createSnapshotStore(
+      {
+        get: (): Promise<unknown> => Promise.reject(new Error("unavailable")),
+        events: {
+          on: (
+            _type: "updated" | "worktrunk-toast",
+            handler: (event: { data: Record<string, unknown>; location?: LocationRef }) => void,
+          ) => {
+            handlers.push(handler)
+            return () => {}
+          },
+        },
+      },
+      { getLocation: () => current, retryMs: 1 },
+    )
+    const t = await testRender(
+      () => (
+        <Show keyed when={store.snapshot()} fallback={null}>
+          {(snap: Snapshot) => PanelContent(snap, false, theme, () => {})}
+        </Show>
+      ),
+      { width: 64, height: 12 },
+    )
+    disposers.push(async () => store.unsubscribe())
+    disposers.push(() => t.dispose())
+    await t.renderOnce()
+    expect(t.captureCharFrame()).not.toContain("pre-move")
+    const updated = handlers[0]!
+    updated({ location: mainLocation, data: { snapshot: { ...ok([view({ name: "pre-move" })]) } } })
+    await t.renderOnce()
+    expect(t.captureCharFrame()).toContain("pre-move")
+    expect(t.captureCharFrame()).not.toContain("(Worktrunk)")
+    current = worktreeLocation
+    updated({
+      location: worktreeLocation,
+      data: { snapshot: { ...ok([view({ name: "post-move" })]), worktrunk: "tier-2" } },
+    })
+    await t.renderOnce()
+    const frame = t.captureCharFrame()
+    expect(frame).toContain("post-move")
+    expect(frame).toContain("(Worktrunk)")
+    expect(frame).not.toContain("pre-move")
   })
 })
 
