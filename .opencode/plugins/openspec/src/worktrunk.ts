@@ -168,6 +168,9 @@ export type WorktrunkTriggerDeps = CreateDeps & {
   readonly directoryExists: (directory: string) => boolean
   /** The removal gate's `git status`, spawned in the recorded worktree. */
   readonly gitStatus: Exec
+  /** Posts a notice into the session's history (index.ts wires this to
+   * `ctx.session.synthetic` with `resume: false`, so it never wakes the agent). */
+  readonly sessionSynthetic: (input: { sessionID: string; text: string; description: string }) => Promise<unknown>
   readonly reclassifyMs?: number
 }
 
@@ -387,6 +390,43 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     }
   }
 
+  /** D2-D4, run detached after a confirmed removal (D5): when the home checkout sits on
+   * the default branch, announce it in the session's history and `git pull --ff-only` the
+   * canonical checkout (home may be a subdirectory — same working tree). A detection
+   * failure logs and skips; a branch mismatch is the expected feature-branch case and
+   * skips silently. The job never rejects (D9). */
+  const refreshUpstream = async (sessionID: string, home: string): Promise<void> => {
+    const status = await deps.gitStatus(["status", "--porcelain=v1", "--branch", "--untracked-files=normal"], { cwd: home })
+    if (status.exitCode !== 0) throw new Error(`git status exited ${status.exitCode}`)
+    const header = status.stdout.split("\n")[0]
+    const head = header.startsWith("## ") ? header.slice(3).split("...")[0].trim() : undefined
+    if (head === undefined) throw new Error("git status produced no branch header")
+    const headRef = await deps.gitStatus(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: home })
+    if (headRef.exitCode !== 0 || headRef.stdout.trim() === "") {
+      throw new Error(`git symbolic-ref exited ${headRef.exitCode}`)
+    }
+    const defaultBranch = headRef.stdout.trim().replace(/^origin\//, "")
+    if (head !== defaultBranch) return
+    const notice = "Executing git pull to refresh upstream changes..."
+    try {
+      await deps.sessionSynthetic({ sessionID, text: notice, description: notice })
+    } catch (error) {
+      // The notice is best-effort; the pull itself still runs (D4).
+      deps.logWarning("OpenSpec worktrunk pull notice failed", error)
+    }
+    const pull = await deps.gitStatus(["pull", "--ff-only"], { cwd: deps.projectCanonical })
+    if (pull.exitCode === 0) return
+    try {
+      await deps.sessionSynthetic({
+        sessionID,
+        text: `git pull failed: ${firstLine(pull.stderr || pull.stdout)}`,
+        description: "git pull failed",
+      })
+    } catch (error) {
+      deps.logWarning("OpenSpec worktrunk pull notice failed", error)
+    }
+  }
+
   /** Explicit removal: move the session home FIRST (its directory is about to vanish),
    * then remove the worktree through the creating tier's route. Any refusal keeps the
    * worktree and the record so the label stays for a retry; only a confirmed removal
@@ -425,6 +465,11 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     await deps
       .storageRemove(recordKey(deps.directory))
       .catch((error) => deps.logWarning("OpenSpec worktrunk record removal failed", error))
+    // D5: the home checkout refresh runs detached — the removal result and its toast
+    // stay instant, and the job's failures log and degrade (D9).
+    void refreshUpstream(sessionID, home).catch((error) =>
+      deps.logWarning("OpenSpec worktrunk upstream refresh failed", error)
+    )
     return { ok: true, message: `Removed worktree ${folderName(record.directory)}${branchNote}` }
   }
 

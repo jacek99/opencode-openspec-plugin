@@ -131,6 +131,16 @@ export default Plugin.define({
           ),
         wtExec: spawnWt,
         gitStatus: spawnGit,
+        sessionSynthetic: (input) =>
+          Effect.runPromise(
+            ctx.session.synthetic({
+              sessionID: input.sessionID as Parameters<typeof ctx.session.synthetic>[0]["sessionID"],
+              text: input.text,
+              description: input.description,
+              // resume: false parks the notice in the inbox — it never wakes the agent.
+              resume: false,
+            }),
+          ),
         logWarning: (message, error) => void Effect.runFork(Effect.logWarning(message, error)),
         emitToast: (folder) => void Effect.runFork(registration.events.emit("worktrunk-toast", { folder })),
         worktreeList: () => Effect.runPromise(ctx.worktree.list({ projectID: ctx.location.project.id })),
