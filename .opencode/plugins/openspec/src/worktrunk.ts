@@ -135,6 +135,11 @@ export function folderName(directory: string): string {
   return directory.split("/").filter(Boolean).pop() ?? directory
 }
 
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** wt prints refusals to stderr; keep the toast to the first meaningful line. */
+const firstLine = (text: string | undefined): string => text?.split("\n")[0]?.trim() || "unknown error"
+
 /** D6's skip test, two guards: (1) create only for sessions at or under the canonical
  * main checkout — sibling worktrees and foreign checkouts skip; (2) a session at or
  * under a listed worktree entry other than the root skips too — worktree layouts that
@@ -158,11 +163,31 @@ export type WorktrunkTriggerDeps = CreateDeps & {
   readonly wtOnPath: () => boolean
   readonly storageGet: (key: string) => Promise<string | undefined>
   readonly storageSet: (key: string, value: string) => Promise<void>
+  readonly storageRemove: (key: string) => Promise<void>
+  readonly worktreeRemove: (input: { directory: string; force: boolean }) => Promise<void>
+  readonly directoryExists: (directory: string) => boolean
   readonly reclassifyMs?: number
 }
 
 /** A host inventory entry, pinned by task 1.1 (`Worktree.List`). */
 export type WorktreeEntry = { directory: string; strategy?: string }
+
+/** What a creation persists so the worktree can be removed later, even after a restart:
+ * the branch wt created, the worktree directory, the change it belongs to (the archive
+ * gate), and the session's home directory to move back to. */
+export type WorktreeRecord = {
+  readonly branch: string
+  readonly directory: string
+  readonly changeName: string
+  readonly homeDirectory: string
+}
+
+/** Record key is distinct from the toggle key `worktrunk:<directory>`: once the session
+ * lives in the worktree, both would collide on the same directory. */
+export const recordKey = (directory: string): string => `worktrunk:record:${directory}`
+
+/** Outcome of an explicit removal click; `message` is the user-facing toast text. */
+export type RemovalResult = { ok: boolean; message: string }
 
 /** The worktrunk service (D1, D2, D8): the session-binder trigger, the snapshot stamper,
  * the persisted toggle, and eager priming. Async work runs detached — every failure path
@@ -172,6 +197,7 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
   stamp: <T extends object>(snapshot: T) => Promise<T>
   toggle: () => Promise<boolean>
   prime: () => Promise<void>
+  remove: (sessionID: string) => Promise<RemovalResult>
 } {
   let tier: Tier = "tier-3"
   let entries: readonly WorktreeEntry[] = []
@@ -216,18 +242,54 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     return seeded
   }
 
-  /** Stamp the poller's snapshot with the current integration state: the field appears
-   * only while the integration is active and enabled, and a stale field is stripped
-   * (D3) — the TUI never needs to tell tier 3 from toggle-off. */
+  /** The record for THIS directory's worktree, if valid: every field a string and the
+   * recorded directory matching — anything else (missing, corrupt, foreign) reads as
+   * unrecorded, so the removal label never appears for it. */
+  const readRecord = async (): Promise<WorktreeRecord | undefined> => {
+    try {
+      const raw = await deps.storageGet(recordKey(deps.directory))
+      if (raw === undefined) return undefined
+      const parsed: unknown = JSON.parse(raw)
+      if (typeof parsed !== "object" || parsed === null) return undefined
+      const record = parsed as Record<string, unknown>
+      if (record.directory !== deps.directory) return undefined
+      if (typeof record.branch !== "string" || typeof record.changeName !== "string") return undefined
+      if (typeof record.homeDirectory !== "string") return undefined
+      return { branch: record.branch, directory: deps.directory, changeName: record.changeName, homeDirectory: record.homeDirectory }
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Stamp the poller's snapshot with the current integration state: the tier field
+   * appears only while the integration is active and enabled, and stale fields are
+   * stripped (D3). `worktrunkRemove` is added once the recorded change has left the
+   * active proposal list (archived or deleted) — one poll cycle of latency. A record
+   * whose worktree directory no longer exists is stale and gets cleared. */
   const stamp = async <T extends object>(snapshot: T): Promise<T> => {
     await seed()
     const current = await reclassify()
-    if (degraded || !enabled || current === "tier-3") {
-      if (!("worktrunk" in snapshot)) return snapshot
-      const { worktrunk: _drop, ...rest } = snapshot
-      return rest as T
+    const { worktrunk: _drop, worktrunkRemove: _dropRemove, ...rest } = snapshot as T & {
+      worktrunk?: unknown
+      worktrunkRemove?: unknown
     }
-    return { ...snapshot, worktrunk: current } as T
+    const base = rest as T
+    if (degraded || !enabled || current === "tier-3") return base
+    let removalReady = false
+    const record = await readRecord()
+    if (record !== undefined) {
+      if (!deps.directoryExists(record.directory)) {
+        await deps
+          .storageRemove(recordKey(deps.directory))
+          .catch((error) => deps.logWarning("OpenSpec worktrunk record cleanup failed", error))
+      } else {
+        const proposals = (snapshot as { proposals?: unknown }).proposals
+        removalReady =
+          Array.isArray(proposals) &&
+          !proposals.some((p) => (p as { name?: unknown } | null)?.name === record.changeName)
+      }
+    }
+    return { ...base, worktrunk: current, ...(removalReady ? { worktrunkRemove: true } : {}) } as T
   }
 
   /** Flip the persisted toggle and report the new state; a failed save logs and keeps
@@ -277,6 +339,15 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
       const { directory } = current === "tier-1"
         ? await createTier1(deps, branch)
         : await createTier2(deps, branch)
+      try {
+        await deps.storageSet(
+          recordKey(directory),
+          JSON.stringify({ branch, directory, changeName, homeDirectory: sessionDir } satisfies WorktreeRecord),
+        )
+      } catch (error) {
+        // The worktree exists and the session still moves; only the removal label is lost.
+        deps.logWarning("OpenSpec worktrunk record save failed", error)
+      }
       deps.emitToast(folderName(directory))
       await deps.sessionMove({ sessionID, directory })
     } catch (error) {
@@ -285,6 +356,47 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
       degraded = true
       deps.logWarning("OpenSpec worktrunk creation failed", error)
     }
+  }
+
+  /** Explicit removal: move the session home FIRST (its directory is about to vanish),
+   * then remove the worktree through the creating tier's route. Any refusal keeps the
+   * worktree and the record so the label stays for a retry; only a confirmed removal
+   * clears them. Home falls back to the canonical checkout when the recorded home is
+   * gone. */
+  const remove = async (sessionID: string): Promise<RemovalResult> => {
+    const record = await readRecord()
+    if (record === undefined) return { ok: false, message: "No worktrunk worktree recorded for this directory" }
+    const home = deps.directoryExists(record.homeDirectory) ? record.homeDirectory : deps.projectCanonical
+    try {
+      await deps.sessionMove({ sessionID, directory: home })
+    } catch (error) {
+      return { ok: false, message: `Could not move session back to ${home} (${errorText(error)}); worktree kept` }
+    }
+    let branchNote = ""
+    try {
+      const current = await reclassify()
+      if (current === "tier-1") {
+        await deps.worktreeRemove({ directory: record.directory, force: false })
+      } else if (current === "tier-2") {
+        const out = await deps.wtExec(["remove", record.branch, "-y", "--format", "json"], { cwd: home })
+        if (out.exitCode !== 0) {
+          return { ok: false, message: `wt remove refused: ${firstLine(out.stderr || out.stdout)} — worktree kept` }
+        }
+        await deps.worktreeRefresh({ projectID: deps.projectID })
+        // wt retains an unmerged branch (verified against wt 0.82.0); tell the user.
+        branchNote = out.stdout.includes("retained_unmerged") ? "; branch kept (unmerged commits)" : "; branch deleted"
+      } else {
+        return { ok: false, message: "Worktrunk integration is inactive; worktree kept — remove it manually with wt remove" }
+      }
+    } catch (error) {
+      return { ok: false, message: `Worktree removal failed: ${errorText(error)} — worktree kept` }
+    }
+    // The worktree is already gone: a failed record cleanup must not report failure —
+    // the next stamp's stale-record path retries the cleanup.
+    await deps
+      .storageRemove(recordKey(deps.directory))
+      .catch((error) => deps.logWarning("OpenSpec worktrunk record removal failed", error))
+    return { ok: true, message: `Removed worktree ${folderName(record.directory)}${branchNote}` }
   }
 
   return {
@@ -296,6 +408,7 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     stamp,
     toggle,
     prime,
+    remove,
   }
 }
 

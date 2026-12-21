@@ -175,6 +175,7 @@ export function PanelContent(
   theme: PanelTheme,
   onToggle: () => void,
   onReadyAction?: OnReadyAction,
+  onRemoveWorktrunk?: () => void,
 ) {
   if (snapshot.kind === "no-root") return null
   // Core's sidebar title idiom (mcp/todo/limit): the triangle stays non-bold, the name renders in
@@ -219,6 +220,11 @@ export function PanelContent(
   return (
     <box>
       {title}
+      {snapshot.worktrunkRemove === true ? (
+        // Gated server-side: the change has left the active list. Click moves the session
+        // home and removes the worktree; the outcome arrives as a toast via the RPC result.
+        <text wrapMode="none" selectable={false} fg={successBase(theme)} onMouseDown={onRemoveWorktrunk}>Remove worktrunk git worktree</text>
+      ) : null}
       {activityRow(snapshot.activity, theme)}
       {snapshot.proposals.length === 0 ? (
         snapshot.activity === undefined ? (
@@ -316,6 +322,18 @@ export default Plugin.define({
             : undefined,
         status: (sessionID) => context.data.session.status(sessionID),
       })
+      const onRemoveWorktrunk = () => {
+        void context.client
+          .rpc(openspecRpc)
+          .removeWorktrunk({ sessionID: props.sessionID }, { location: context.location })
+          .then((result) => context.ui.toast.show({ message: result.message, duration: 5000 }))
+          .catch((error: unknown) =>
+            context.ui.toast.show({
+              message: `Worktree removal failed: ${error instanceof Error ? error.message : String(error)}`,
+              duration: 5000,
+            }),
+          )
+      }
       return (
         // Show's function-child receives an ACCESSOR, not the value — that was the
         // `snapshot.proposals.length` crash. Plain children instead: the children getter
@@ -324,7 +342,7 @@ export default Plugin.define({
           {(() => {
             const snapshot = store.snapshot()
             if (!snapshot) return null
-            return PanelContent(snapshot, collapsed(), context.theme, () => setCollapsed(!collapsed()), onReadyAction)
+            return PanelContent(snapshot, collapsed(), context.theme, () => setCollapsed(!collapsed()), onReadyAction, onRemoveWorktrunk)
           })()}
         </Show>
       )

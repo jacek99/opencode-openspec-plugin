@@ -292,6 +292,38 @@ describe("worktrunk title marker", () => {
   })
 })
 
+describe("worktrunk removal label", () => {
+  const LABEL = "Remove worktrunk git worktree"
+  const gated = (snapshot: Snapshot): Snapshot => ({ ...snapshot, worktrunk: "tier-2", worktrunkRemove: true })
+
+  test("renders under the title in the expanded panel, in the success color", async () => {
+    const t = await renderPanel(gated(ok([view({ name: "add-ci", mostCurrent: true })])))
+    const visible = lines(t.captureCharFrame())
+    expect(visible[0]).toContain("▼ OpenSpec")
+    expect(visible[1]).toContain(LABEL)
+    expect(visible[1]).not.toContain("Ready to apply")
+    const spans = t.captureSpans().lines.flatMap((line) => line.spans)
+    const label = spans.find((s) => s.text.includes(LABEL))
+    expect(label?.fg?.equals(RGBA.fromHex(theme.text.feedback.success.base))).toBe(true)
+  })
+
+  test("absent without the gate flag, even with a tier marker", async () => {
+    const t = await renderPanel({ ...ok([view({ name: "add-ci" })]), worktrunk: "tier-2" })
+    expect(t.captureCharFrame()).not.toContain(LABEL)
+  })
+
+  test("absent in the collapsed panel even when gated", async () => {
+    const t = await renderPanel(gated(ok([view({ name: "add-ci", mostCurrent: true })])), true)
+    expect(t.captureCharFrame()).not.toContain(LABEL)
+  })
+
+  test("absent on the cli-unavailable panel even when gated", async () => {
+    const t = await renderPanel(gated({ kind: "cli-unavailable" }))
+    expect(t.captureCharFrame()).not.toContain(LABEL)
+    expect(t.captureCharFrame()).toContain(ERROR_ROW)
+  })
+})
+
 describe("location change", () => {
   const mainLocation = { directory: "/tmp/opencode/project" }
   const worktreeLocation = { directory: "/tmp/opencode/worktree" }
