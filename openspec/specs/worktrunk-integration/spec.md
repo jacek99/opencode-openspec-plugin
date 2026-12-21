@@ -318,13 +318,13 @@ When a worktree removal succeeds, the system SHALL, in a detached job that does 
 delay the removal result, check whether the session's home checkout is on the
 origin's default branch by comparing its current branch with
 `git symbolic-ref --short refs/remotes/origin/HEAD`. On a match the system SHALL run
-`git pull --ff-only` in the project's canonical checkout; otherwise it SHALL skip the
+`git pull --no-rebase --ff-only` in the project's canonical checkout; otherwise it SHALL skip the
 pull silently, logging through the existing warning path.
 
 #### Scenario: Home on the default branch pulls
 - **WHEN** removal succeeds and the session's home checkout is on
   `refs/remotes/origin/HEAD`'s target
-- **THEN** `git pull --ff-only` runs in the project's canonical checkout
+- **THEN** `git pull --no-rebase --ff-only` runs in the project's canonical checkout
 
 #### Scenario: Home on a feature branch skips
 - **WHEN** removal succeeds and the home checkout's current branch differs from the

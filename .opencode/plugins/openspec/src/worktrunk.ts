@@ -391,7 +391,7 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
   }
 
   /** D2-D4, run detached after a confirmed removal (D5): when the home checkout sits on
-   * the default branch, announce it in the session's history and `git pull --ff-only` the
+   * the default branch, announce it in the session's history and `git pull --no-rebase --ff-only` the
    * canonical checkout (home may be a subdirectory — same working tree). A detection
    * failure logs and skips; a branch mismatch is the expected feature-branch case and
    * skips silently. The job never rejects (D9). */
@@ -414,7 +414,7 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
       // The notice is best-effort; the pull itself still runs (D4).
       deps.logWarning("OpenSpec worktrunk pull notice failed", error)
     }
-    const pull = await deps.gitStatus(["pull", "--ff-only"], { cwd: deps.projectCanonical })
+    const pull = await deps.gitStatus(["pull", "--no-rebase", "--ff-only"], { cwd: deps.projectCanonical })
     if (pull.exitCode === 0) return
     try {
       await deps.sessionSynthetic({
