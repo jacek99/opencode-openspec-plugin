@@ -161,3 +161,6 @@ vite.config.ts.timestamp-*
 apm_modules/
 # Added by code-review-graph
 .code-review-graph/
+
+# Local site preview: screenshots are symlinked from docs/images
+site/images

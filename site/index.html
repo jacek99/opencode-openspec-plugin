@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>opencode-openspec — OpenSpec proposals in your OpenCode sidebar</title>
+  <meta name="description" content="An OpenCode TUI plugin that surfaces OpenSpec proposals natively: per-proposal state, task progress, and launchable lifecycle actions. Plus worktrunk: one git worktree per proposal.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header class="nav-bar">
+    <div class="container nav-bar-inner">
+      <a class="wordmark" href="index.html">opencode-openspec</a>
+      <nav class="nav-pills">
+        <a class="nav-pill" href="#openspec">OpenSpec</a>
+        <a class="nav-pill" href="#worktrunk">Worktrunk</a>
+        <a class="nav-pill" href="screenshots.html">Screenshots</a>
+        <a class="nav-pill" href="https://github.com/jacek99/opencode-openspec-plugin" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <section class="hero-statement">
+    <div class="container">
+      <p class="statement">
+        <span class="lead">OpenSpec proposals, live in your OpenCode sidebar.</span>
+        The plugin surfaces every active change with its state, task progress, and
+        launchable lifecycle actions — no terminal archaeology required.
+      </p>
+      <div class="install-strip">
+        <code class="code-chip">opencode plugin add opencode-openspec</code>
+        <a class="button-primary" href="https://github.com/jacek99/opencode-openspec-plugin" target="_blank" rel="noopener">View on GitHub</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="media-hero">
+    <div class="container">
+      <img src="images/04-sidebar-applying-progress.png"
+           alt="The OpenSpec sidebar mid-apply: task progress bar filling as tasks complete (2/8).">
+    </div>
+  </section>
+
+  <section class="section" id="openspec">
+    <div class="container">
+      <div class="section-count-bar">01 — OPENSPEC INTEGRATION</div>
+      <h2 class="section-title">The core OpenSpec integration</h2>
+      <p class="section-intro">
+        A collapsible sidebar panel tracks every active proposal through its whole
+        lifecycle — from proposing to done — and the status bar keeps you posted even
+        when the sidebar is closed.
+      </p>
+      <div class="feature-rows">
+        <div class="feature-row">
+          <h3>Proposal list</h3>
+          <p>Every active (non-archived) OpenSpec proposal appears as a row in the
+             sidebar, refreshed every 10 seconds straight from
+             <code>openspec list --json</code> and <code>openspec status --all --json</code>.
+             No markdown parsing, no stale state.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Per-proposal state</h3>
+          <p>Each row shows where the change stands: <code>Explore</code>,
+             <code>Propose</code>, or <code>Apply</code>, so you always know which
+             artifact is expected next.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Task progress bar</h3>
+          <p>An X/Y progress bar tracks the apply phase — yellow while tasks are
+             in progress, green when the change is ready to archive.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Most-current marker</h3>
+          <p>The proposal you touched last is marked as most-current, so a glance is
+             enough to find where you left off.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Status-bar fallback</h3>
+          <p>Collapse the sidebar and you still see the active states in OpenCode's
+             status bar — the lifecycle follows you everywhere.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Launcher, not writer</h3>
+          <p>Clicking a success-colored <code>Ready to apply</code>,
+             <code>Ready to verify</code>, or <code>Ready to archive</code> label
+             starts a session turn running the matching bundled skill —
+             <code>openspec-apply-change</code>, <code>openspec-verify-change</code>,
+             or <code>openspec-archive-change</code> (queued if a turn is already
+             running). The UI never writes or archives directly.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-alt" id="worktrunk">
+    <div class="container">
+      <div class="section-count-bar">02 — WORKTRUNK INTEGRATION</div>
+      <h2 class="section-title">Worktrunk: one worktree per proposal</h2>
+      <p class="section-intro">
+        With worktrunk active, every new OpenSpec change gets its own git worktree
+        and branch — and your OpenCode session moves straight into it.
+      </p>
+      <div class="feature-rows">
+        <div class="feature-row">
+          <h3>Tier detection</h3>
+          <p>Worktrunk adapts to the host: tier 1 uses OpenCode's registered
+             worktree strategy, tier 2 falls back to the <code>wt</code> CLI on
+             your <code>PATH</code>, and tier 3 leaves the feature inactive.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Worktree per proposal</h3>
+          <p>Running <code>openspec new change &lt;name&gt;</code> creates the
+             change's worktree (a toast announces it), and the session moves into
+             it at the next safe boundary.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Branch naming</h3>
+          <p>Each worktree gets a <code>feature/</code> or <code>bug/</code> branch
+             named after the change — with the first JIRA-style id from the original
+             prompt when one is present, e.g.
+             <code>feature/GLM-123-add-login</code>.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Disable toggle</h3>
+          <p>A palette toggle turns worktrunk off per project, live and without a
+             restart; the sidebar title shows <code>(worktrunk detected)</code>
+             while it is on.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Safe removal</h3>
+          <p>Once a change leaves the active list and its worktree is clean and
+             fully pushed, an actionable <code>Remove worktrunk git worktree</code>
+             label moves your session home first and removes the worktree.</p>
+        </div>
+        <div class="feature-row">
+          <h3>Never destructive</h3>
+          <p>Creation failures degrade silently — the marker just stays hidden.
+             Removal with uncommitted changes is refused explicitly with a
+             <code>commit &amp; push</code> hint, so nothing is ever lost.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span class="wordmark">opencode-openspec</span>
+      <nav class="nav-pills">
+        <a class="nav-pill" href="https://github.com/jacek99/opencode-openspec-plugin" target="_blank" rel="noopener">GitHub ↗</a>
+        <a class="nav-pill" href="https://www.npmjs.com/package/opencode-openspec" target="_blank" rel="noopener">npm ↗</a>
+        <a class="nav-pill" href="screenshots.html">Screenshots</a>
+      </nav>
+    </div>
+  </footer>
+
+</body>
+</html>
