@@ -3,6 +3,7 @@ import type { LocationRef } from "@opencode/client"
 import { createSignal, For, onCleanup, Show } from "solid-js"
 import type { RGBA, TextNodeOptions } from "@opentui/core"
 import { openspecRpc } from "./rpc.ts"
+import type { RemovalResult } from "./worktrunk.ts"
 import { createReadyActionLauncher, launchAction } from "./launcher.ts"
 import type { ReadyAction } from "./launcher.ts"
 import { isSnapshot, type ActivityPhase, type ProposalState, type ProposalView, type Snapshot } from "./state.ts"
@@ -82,6 +83,32 @@ export function createSnapshotStore(
       unsubscribeToast()
     },
   }
+}
+
+/** Removal click: RPC → result toast, and only on success the home-screen reset —
+* close the removed session's tab (its `false` single-tab return is ignored) then navigate home.
+* The moved session's history is preserved by construction: no session API is a
+* dependency, so the reset cannot delete it. Failures only toast and keep the view.
+* Spec: worktrunk-integration / Removal resets the TUI to the home screen. */
+export function createWorktrunkRemoval(deps: {
+removeWorktrunk: () => Promise<RemovalResult>
+toast: (message: string) => void
+closeTab: () => boolean
+navigateHome: () => void
+}) {
+return () => {
+void deps
+.removeWorktrunk()
+.then((result) => {
+deps.toast(result.message)
+if (!result.ok) return
+deps.closeTab()
+deps.navigateHome()
+})
+.catch((error: unknown) =>
+deps.toast(`Worktree removal failed: ${error instanceof Error ? error.message : String(error)}`),
+)
+}
 }
 
 export function stateLabel(state: ProposalState): string {
@@ -329,18 +356,13 @@ export default Plugin.define({
             : undefined,
         status: (sessionID) => context.data.session.status(sessionID),
       })
-      const onRemoveWorktrunk = () => {
-        void context.client
-          .rpc(openspecRpc)
-          .removeWorktrunk({ sessionID: props.sessionID }, { location: context.location })
-          .then((result) => context.ui.toast.show({ message: result.message, duration: 5000 }))
-          .catch((error: unknown) =>
-            context.ui.toast.show({
-              message: `Worktree removal failed: ${error instanceof Error ? error.message : String(error)}`,
-              duration: 5000,
-            }),
-          )
-      }
+      const onRemoveWorktrunk = createWorktrunkRemoval({
+        removeWorktrunk: () =>
+          context.client.rpc(openspecRpc).removeWorktrunk({ sessionID: props.sessionID }, { location: context.location }),
+        toast: (message) => context.ui.toast.show({ message, duration: 5000 }),
+        closeTab: () => context.ui.tabs.close(props.sessionID),
+        navigateHome: () => context.ui.router.navigate({ type: "home" }),
+      })
       return (
         // Show's function-child receives an ACCESSOR, not the value — that was the
         // `snapshot.proposals.length` crash. Plain children instead: the children getter
