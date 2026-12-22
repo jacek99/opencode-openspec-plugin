@@ -645,6 +645,59 @@ describe("FooterContent", () => {
   })
 })
 
+describe("worktrunk removal wiring", () => {
+  test("successful removal closes its own session tab and navigates home", async () => {
+    const slotClaims: Array<{ append: string; render: (input?: { sessionID?: string }) => JSX.Element }> = []
+    const removalInputs: unknown[] = []
+    const closeCalls: Array<string | undefined> = []
+    const navigateCalls: unknown[] = []
+    const toastCalls: unknown[] = []
+    const snapshot: Snapshot = { kind: "ok", proposals: [], worktrunk: "tier-2", worktrunkRemove: true }
+    const context = {
+      client: {
+        rpc: () => ({
+          get: () => Promise.resolve(snapshot),
+          removeWorktrunk: (input: unknown) => {
+            removalInputs.push(input)
+            return Promise.resolve({ ok: true, message: "Removed worktree repo.x" })
+          },
+          events: { on: () => () => {} },
+        }),
+      },
+      location: undefined,
+      ui: {
+        slot: (claim: { append: string; render: (input?: { sessionID?: string }) => JSX.Element }) => {
+          slotClaims.push(claim)
+          return () => {}
+        },
+        toast: { show: (input: unknown) => { toastCalls.push(input) } },
+        tabs: {
+          close: (sessionID?: string) => {
+            closeCalls.push(sessionID)
+            return true
+          },
+        },
+        router: { navigate: (destination: unknown) => { navigateCalls.push(destination) } },
+      },
+      keymap: { layer: () => {} },
+      theme,
+    } as unknown as Context
+
+    const cleanup = await TuiPlugin.setup(context)
+    disposers.push(async () => { await cleanup?.() })
+    const t = await testRender(() => slotClaims[0]!.render({ sessionID: "ses-remove" }), { width: 64, height: 8 })
+    disposers.push(() => t.dispose())
+    await t.waitForFrame((frame) => frame.includes("Remove worktrunk git worktree"))
+    await t.mockMouse.click(2, 1)
+    await t.renderOnce()
+
+    expect(removalInputs).toEqual([{ sessionID: "ses-remove" }])
+    expect(toastCalls).toEqual([{ message: "Removed worktree repo.x", duration: 5000 }])
+    expect(closeCalls).toEqual(["ses-remove"])
+    expect(navigateCalls).toEqual([{ type: "home" }])
+  })
+})
+
 describe("Plugin setup", () => {
   test("starts expanded; palette command and title click toggle collapse; cleanup disposes both slots and the store", async () => {
     const slotClaims: Array<{ append: string; render: (input?: { sessionID?: string }) => JSX.Element }> = []

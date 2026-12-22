@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { LocationRef } from "@opencode/client"
-import { createSnapshotStore, footerParts, progressBar, stateLabel, truncateName } from "./tui.tsx"
+import { createSnapshotStore, createWorktrunkRemoval, footerParts, progressBar, stateLabel, truncateName } from "./tui.tsx"
 import type { ProposalView, Snapshot } from "./state.ts"
+import type { RemovalResult } from "./worktrunk.ts"
 
 const view = (overrides: Partial<ProposalView>): ProposalView => ({
   name: "add-ci",
@@ -263,6 +264,54 @@ describe("createSnapshotStore", () => {
     rpc.emit(okSnapshot("after"), ownLocation)
     expect(store.snapshot()).toBeNull()
   })
+})
+
+describe("createWorktrunkRemoval", () => {
+// The ordered call log is exhaustive: any session-removal call would show up here,
+// and no session API is a dependency at all — the moved session's history is
+// preserved by construction.
+function fakeDeps(removeWorktrunk: () => Promise<RemovalResult>, closeReturns = true) {
+const calls: string[] = []
+const onRemove = createWorktrunkRemoval({
+removeWorktrunk,
+toast: (message) => calls.push(`toast:${message}`),
+closeTab: () => {
+calls.push("close")
+return closeReturns
+},
+navigateHome: () => calls.push("home"),
+})
+return { onRemove, calls }
+}
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+test("success toasts, closes the tab, and lands on home — in that order", async () => {
+const { onRemove, calls } = fakeDeps(() => Promise.resolve({ ok: true, message: "Removed worktree repo.x" }))
+onRemove()
+await tick()
+expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home"])
+})
+
+test("a false-returning close (single-tab host) still navigates home", async () => {
+const { onRemove, calls } = fakeDeps(() => Promise.resolve({ ok: true, message: "Removed worktree repo.x" }), false)
+onRemove()
+await tick()
+expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home"])
+})
+
+test("a refused removal only toasts and keeps the view", async () => {
+const { onRemove, calls } = fakeDeps(() => Promise.resolve({ ok: false, message: "wt remove refused: dirty" }))
+onRemove()
+await tick()
+expect(calls).toEqual(["toast:wt remove refused: dirty"])
+})
+
+test("an RPC rejection only toasts the failure", async () => {
+const { onRemove, calls } = fakeDeps(() => Promise.reject(new Error("boom")))
+onRemove()
+await tick()
+expect(calls).toEqual(["toast:Worktree removal failed: boom"])
+})
 })
 
 describe("stateLabel", () => {
