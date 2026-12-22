@@ -170,8 +170,12 @@ img { display: block; max-width: 100%; }
 }
 .button-primary:hover { background: var(--charcoal); }
 
-/* sections */
+/* sections: 96px section rhythm */
 .section { padding: var(--section) 0; }
+/* a section directly after a hero statement already gets its 96px rhythm
+   from the hero's bottom padding — don't stack a second 96px on top
+   (only screenshots.html has this adjacency) */
+.hero-statement + .section { padding-top: 0; }
 .section-alt { background: var(--surface-card); }
 .section-title {
   font-size: 26px;
@@ -229,8 +233,11 @@ img { display: block; max-width: 100%; }
 }
 
 /* screenshots page */
+/* images are 2x HiDPI captures (734px natural ≈ 42px terminal rows);
+   367px = half natural width, the size the sidebar actually is on screen */
 .screenshot {
   margin: 0 0 var(--xxl);
+  max-width: 367px;
 }
 .screenshot img {
   width: 100%;

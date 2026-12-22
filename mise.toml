@@ -2,5 +2,5 @@
 bun = "1.4.5"
 
 [tasks.open-site]
-description = "Serve site/ at http://localhost:9000 and open it in the browser (Ctrl-C to stop)"
-run = "python3 -m http.server -d site 9000 & xdg-open http://localhost:9000; wait"
+description = "Open the site's index.html directly from the file system (no server, no port)"
+run = "xdg-open site/index.html"

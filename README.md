@@ -30,39 +30,39 @@ verify or archive them at the end of the 'apply' coding phase.
 
 The sidebar surfaces each proposal's OpenSpec state through its full lifecycle, from proposing to done:
 
-![Proposing...](docs/images/01-sidebar-proposing.png)
+<img src="docs/images/01-sidebar-proposing.png" width="362" alt="Proposing...">
 
 *01 — The OpenSpec section appears in the sidebar while a change is being proposed.*
 
-![Proposing... with the change title visible](docs/images/02-proposing-with-proposal-title.png)
+<img src="docs/images/02-proposing-with-proposal-title.png" width="367" alt="Proposing... with the change title visible">
 
 *02 — Proposing... with the change title row visible.*
 
-![Ready to apply](docs/images/03-sidebar-ready-to-apply.png)
+<img src="docs/images/03-sidebar-ready-to-apply.png" width="367" alt="Ready to apply">
 
 *03 — Planning complete: the row flips to "Ready to apply" with the task bar at 0/8.*
 
-![Applying... with progress](docs/images/04-sidebar-applying-progress.png)
+<img src="docs/images/04-sidebar-applying-progress.png" width="367" alt="Applying... with progress">
 
 *04 — During apply: the progress bar fills as tasks complete (2/8).*
 
-![Ready to verify](docs/images/05-ready-to-verify.png)
+<img src="docs/images/05-ready-to-verify.png" width="367" alt="Ready to verify">
 
 *05 — All tasks complete: the row turns "Ready to verify" with a full 8/8 bar.*
 
-![Verifying...](docs/images/06-verifying.png)
+<img src="docs/images/06-verifying.png" width="367" alt="Verifying...">
 
 *06 — Verifying: the change is reviewed against its artifacts before archiving.*
 
-![Ready to archive](docs/images/07-ready-to-archive.png)
+<img src="docs/images/07-ready-to-archive.png" width="367" alt="Ready to archive">
 
 *07 — Verification passed: the row turns "Ready to archive" with a full bar.*
 
-![Archiving...](docs/images/08-archiving.png)
+<img src="docs/images/08-archiving.png" width="367" alt="Archiving...">
 
 *08 — Archiving: the change is archived and its spec deltas are synced into the main specs.*
 
-![Done](docs/images/09-done.png)
+<img src="docs/images/09-done.png" width="367" alt="Done">
 
 *09 — Done: the archived change leaves the active list and the sidebar returns to its empty state.*
 
