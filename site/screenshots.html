@@ -3,16 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Screenshots — opencode-openspec</title>
+  <title>Screenshots — opencode-openspec : native OpenSpec integration within OpenCode</title>
   <meta name="description" content="The OpenSpec sidebar through its full lifecycle, from proposing to done — all nine states.">
   <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
 </head>
 <body>
 
   <header class="nav-bar">
     <div class="container nav-bar-inner">
       <a class="wordmark" href="index.html">opencode-openspec</a>
-      <nav class="nav-pills">
+      <button class="nav-pill nav-menu-toggle" aria-expanded="false" aria-controls="nav-pills">☰ Menu</button>
+      <nav class="nav-pills" id="nav-pills">
         <div class="nav-item">
           <a class="nav-pill" href="index.html#openspec">OpenSpec</a>
           <div class="nav-item-sub">Spec Driven<br>Development</div>
@@ -138,6 +140,7 @@
         <a class="nav-pill" href="https://www.npmjs.com/package/opencode-openspec" target="_blank" rel="noopener">npm ↗</a>
         <a class="nav-pill nav-pill-active" href="screenshots.html">Screenshots</a>
       </nav>
+      <span class="copyright">© 2026 Jacek Furmankiewicz</span>
     </div>
   </footer>
 

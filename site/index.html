@@ -3,16 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>opencode-openspec — OpenSpec proposals in your OpenCode sidebar</title>
+  <title>opencode-openspec : native OpenSpec integration within OpenCode</title>
   <meta name="description" content="An OpenCode TUI plugin that surfaces OpenSpec proposals natively: per-proposal state, task progress, and launchable lifecycle actions. Plus worktrunk: one git worktree per proposal.">
   <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
 </head>
 <body>
 
   <header class="nav-bar">
     <div class="container nav-bar-inner">
       <a class="wordmark" href="index.html">opencode-openspec</a>
-      <nav class="nav-pills">
+      <button class="nav-pill nav-menu-toggle" aria-expanded="false" aria-controls="nav-pills">☰ Menu</button>
+      <nav class="nav-pills" id="nav-pills">
         <div class="nav-item">
           <a class="nav-pill" href="#openspec">OpenSpec</a>
           <div class="nav-item-sub">Spec Driven<br>Development</div>
@@ -175,6 +177,7 @@
         <a class="nav-pill" href="https://www.npmjs.com/package/opencode-openspec" target="_blank" rel="noopener">npm ↗</a>
         <a class="nav-pill" href="screenshots.html">Screenshots</a>
       </nav>
+      <span class="copyright">© 2026 Jacek Furmankiewicz</span>
     </div>
   </footer>
 

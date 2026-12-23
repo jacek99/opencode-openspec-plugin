@@ -33,6 +33,59 @@ const internalRefs = (html: string) =>
     .filter((ref) => !/^(https?:|mailto:|#)/.test(ref))
 
 describe("site deploy output", () => {
+  it("both pages' tab titles state the native OpenSpec integration", () => {
+    expect(readFileSync(join(dist, "index.html"), "utf8")).toContain(
+      "<title>opencode-openspec : native OpenSpec integration within OpenCode</title>",
+    )
+    expect(readFileSync(join(dist, "screenshots.html"), "utf8")).toContain(
+      "<title>Screenshots — opencode-openspec : native OpenSpec integration within OpenCode</title>",
+    )
+  })
+  it("both pages' headers carry the hamburger toggle and shared script", () => {
+    const toggle =
+      '<button class="nav-pill nav-menu-toggle" aria-expanded="false" aria-controls="nav-pills">☰ Menu</button>'
+    for (const page of pages) {
+      const html = readFileSync(join(dist, page), "utf8")
+      expect(html).toContain(toggle)
+      expect(html).toContain('<nav class="nav-pills" id="nav-pills">')
+      expect(html).toContain('<script src="site.js" defer></script>')
+    }
+  })
+  it("site.js gates the collapse on a js class and wires the toggle", () => {
+    const js = readFileSync(join(dist, "site.js"), "utf8")
+    expect(js).toContain('document.documentElement.classList.add("js")')
+    expect(js).toContain('classList.toggle("menu-open")')
+    expect(js).toContain('classList.remove("menu-open")')
+    expect(js).toContain("aria-expanded")
+  })
+  it("mobile nav collapses only under html.js at the 900px breakpoint", () => {
+    const css = readFileSync(join(dist, "style.css"), "utf8")
+    expect(css).toContain(
+      ".nav-menu-toggle { display: none; border: 0; font-family: inherit; cursor: pointer; }",
+    )
+    expect(css).toContain("min-height: 84px;")
+    expect(css).toContain("html.js .nav-menu-toggle { display: inline-flex; }")
+    expect(css).toContain("html.js .nav-bar .nav-pills { display: none; }")
+    expect(css).toContain("html.js .nav-bar.menu-open .nav-pills {")
+    expect(css).toContain("flex-direction: column;")
+    expect(css).toContain("position: absolute;")
+    expect(css).toContain("top: 100%;")
+    expect(css).toContain("html.js .nav-bar.menu-open .nav-item { align-items: flex-end; }")
+  })
+  it("both pages carry the static copyright notice", () => {
+    for (const page of pages) {
+      expect(readFileSync(join(dist, page), "utf8")).toContain(
+        '<span class="copyright">© 2026 Jacek Furmankiewicz</span>',
+      )
+    }
+  })
+  it("site.js extends the copyright range only after 2026", () => {
+    const js = readFileSync(join(dist, "site.js"), "utf8")
+    expect(js).toContain("const year = new Date().getFullYear()")
+    expect(js).toContain("if (year > 2026)")
+    expect(js).toContain('document.querySelectorAll(".copyright")')
+    expect(js).toContain("`© 2026–${year} Jacek Furmankiewicz`")
+  })
   it("resolves every internal link and asset on both pages", () => {
     for (const page of pages) {
       const refs = internalRefs(readFileSync(join(dist, page), "utf8"))
