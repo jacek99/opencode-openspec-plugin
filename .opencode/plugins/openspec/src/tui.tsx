@@ -35,6 +35,8 @@ export function createSnapshotStore(
   const [snapshot, setSnapshot] = createSignal<Snapshot | null>(null)
   let superseded = false
   let stopped = false
+  let epoch = 0
+  let pendingGet: { directory: string | undefined; epoch: number } | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
   const sameLocation = (event: { location?: LocationRef }) => {
     const current = getLocation?.()
@@ -60,22 +62,40 @@ export function createSnapshotStore(
   const fetchOnce = () => {
     // Dispatch is project-scoped: without the location ref the daemon resolves the call
     // under its own cwd and the RPC reads as unavailable forever.
+    const myEpoch = ++epoch
     const current = getLocation?.()
+    pendingGet = { directory: current?.directory, epoch: myEpoch }
     rpc
       .get({}, { location: current })
       .then((value) => {
-        if (superseded) return
+        if (pendingGet?.epoch === myEpoch) pendingGet = undefined
+        if (superseded || myEpoch !== epoch) return
         if (isSnapshot(value)) setSnapshot(value)
       })
       .catch(() => {
+        if (pendingGet?.epoch === myEpoch) pendingGet = undefined
         // The first call can race the host's lazy plugin load (rpc.unavailable), and a stable
         // snapshot emits no events — without a retry the panel would stay empty forever.
-        if (!superseded && !stopped) retry = setTimeout(fetchOnce, retryMs)
+        if (!superseded && !stopped && myEpoch === epoch) retry = setTimeout(fetchOnce, retryMs)
       })
+  }
+  const refresh = () => {
+    if (stopped) return
+    // A location move need not bring an event the store accepts: the OLD location's
+    // instance emits the post-removal update, and a stable snapshot emits nothing at
+    // all. Each sidebar re-mount re-fetches the truth for the CURRENT location.
+    // Skip only when the in-flight get can still apply (same directory, not superseded
+    // by a newer event) — the first mount would otherwise duplicate the setup fetch.
+    const current = getLocation?.()
+    if (!superseded && pendingGet && pendingGet.directory === current?.directory) return
+    clearTimeout(retry)
+    superseded = false
+    fetchOnce()
   }
   fetchOnce()
   return {
     snapshot,
+    refresh,
     unsubscribe: () => {
       stopped = true
       clearTimeout(retry)
@@ -345,6 +365,11 @@ export default Plugin.define({
     const SidebarSlot = (props: { sessionID: string }) => {
       setSidebarMounts((n) => n + 1)
       onCleanup(() => setSidebarMounts((n) => n - 1))
+      // Every re-mount (new session, tab switch, sidebar toggle) re-fetches the current
+      // location's snapshot: a store that fetched once at setup would keep showing the
+      // removed worktree's "Remove worktrunk" label after the session moved home, since
+      // the post-removal event comes from the old location and home emits nothing.
+      store.refresh()
       // One launcher per claim mount: the dedupe set lives with the mounted panel, the
       // session status is read at click time, and a host without session.prompt (older
       // than the devDep contract) gets an inert panel.

@@ -266,6 +266,10 @@ proposal
 - **WHEN** integration is tier 3 or the toggle is off, even with the gate open
 - **THEN** no removal label renders
 
+#### Scenario: No label at the home checkout
+- **WHEN** the session sits in the project's home directory with no record for it (the worktree was already removed), even if the last snapshot the panel rendered was fetched in the removed worktree's directory
+- **THEN** no removal label renders
+
 ### Requirement: Removal moves the session home first
 When the removal action is invoked, the system SHALL move the session back to the
 recorded home directory before removing the worktree. When the record's home directory
@@ -292,7 +296,7 @@ The system SHALL remove a recorded worktree through the tier the integration use
 creation: tier 1 through the host worktree API with non-forced semantics; tier 2
 through the worktrunk CLI with an auto-confirmed branch-targeted removal followed by a
 host worktree model refresh. On success the system SHALL clear the metadata record,
-republish the snapshot so the label disappears, and show a success toast.
+republish the removed worktree's snapshot, and show a success toast.
 
 #### Scenario: Tier 1 removal
 - **WHEN** removal is invoked in a tier 1 session
@@ -303,6 +307,11 @@ cleared, the label disappears, and a success toast is shown
 - **WHEN** removal is invoked in a tier 2 session
 - **THEN** the worktrunk CLI removes the worktree's branch, the host worktree model is
 refreshed, the record is cleared, the label disappears, and a success toast is shown
+
+#### Scenario: Label clears at home despite the foreign republish
+- **WHEN** removal succeeds and the session is back in the home directory
+- **THEN** the panel there renders no removal label after its re-mount re-fetch, even
+though the republished snapshot carries the removed worktree's directory
 
 #### Scenario: Unmerged branch retains its commits
 - **WHEN** removal is invoked on a worktree whose branch carries unmerged or unpushed

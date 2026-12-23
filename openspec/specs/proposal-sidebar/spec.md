@@ -141,6 +141,17 @@ The panel SHALL reflect the current snapshot; updates SHALL appear without resta
 - **WHEN** the panel shows the previous directory's snapshot at the moment worktrunk moves the session into a newly created worktree
 - **THEN** the panel replaces it with the next `updated` event's snapshot for the new directory within one poll cycle (~10 s) of the move
 
+### Requirement: Sidebar re-mount re-fetch
+Whenever the host mounts the panel's sidebar slot, the panel SHALL re-fetch the snapshot for the project directory resolved at that moment, unless a fetch for that same directory is already in flight and no newer event has superseded it; a fetch dispatched before that re-fetch SHALL NOT apply its result afterwards.
+
+#### Scenario: Sidebar re-mount re-fetches after a move home
+- **WHEN** the session has moved from a worktree back to the home directory, the home snapshot is unchanged so no `updated` event for it arrives, and the host mounts the sidebar slot for a new session or tab
+- **THEN** the panel re-fetches the home directory's snapshot and renders it, dropping worktree-scoped state such as the worktrunk removal label
+
+#### Scenario: A fetch superseded by the re-mount re-fetch
+- **WHEN** a `get()` dispatched before a sidebar re-mount re-fetch resolves after the re-fetch was dispatched
+- **THEN** its result is not applied; the re-fetch's result populates the panel
+
 ### Requirement: Sidebar state labels
 Each row SHALL display the proposal's derived state as `Drafting`, `Ready to apply`, `Proposing...`, `Applying...`, `Ready to verify`, `Verifying...`, `Ready to archive`, or `Archiving...`, and an exploring overlay as `Exploring...`.
 
