@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { LocationRef } from "@opencode/client"
-import { createSnapshotStore, createWorktrunkRemoval, footerParts, progressBar, stateLabel, truncateName } from "./tui.tsx"
+import { closingLabel, createSnapshotStore, createWorktrunkRemoval, footerParts, progressBar, spinnerChar, stateLabel, truncateName, type RemovalActivity } from "./tui.tsx"
 import type { ProposalView, Snapshot } from "./state.ts"
 import type { RemovalResult } from "./worktrunk.ts"
 
@@ -344,13 +344,56 @@ describe("createSnapshotStore", () => {
   })
 })
 
+describe("removal animation labels", () => {
+  test("cycles all ten braille frames and wraps", () => {
+    const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    expect(frames.map((_, frame) => spinnerChar(frame))).toEqual(frames)
+    expect(spinnerChar(10)).toBe(frames[0])
+    expect(spinnerChar(17)).toBe(frames[7])
+  })
+
+  test("cycles the closing dots from one through four", () => {
+    expect([0, 1, 2, 3, 4, 5].map(closingLabel)).toEqual([
+      "Closing session.",
+      "Closing session..",
+      "Closing session...",
+      "Closing session....",
+      "Closing session.",
+      "Closing session..",
+    ])
+  })
+})
+
 describe("createWorktrunkRemoval", () => {
 // The ordered call log is exhaustive: any session-removal call would show up here,
 // and no session API is a dependency at all — the moved session's history is
 // preserved by construction.
-function fakeDeps(removeWorktrunk: () => Promise<RemovalResult>, closeReturns = true) {
+function fakeActivities(initial: Record<string, RemovalActivity> = {}) {
+const activities = { ...initial }
+const changes: string[] = []
+return {
+activities,
+changes,
+getActivity: (sessionID: string) => activities[sessionID],
+setActivity: (sessionID: string, activity: RemovalActivity | undefined) => {
+changes.push(activity === undefined ? `${sessionID}:clear` : `${sessionID}:${activity.phase}`)
+if (activity === undefined) delete activities[sessionID]
+else activities[sessionID] = activity
+},
+}
+}
+
+function fakeDeps(
+removeWorktrunk: () => Promise<RemovalResult>,
+closeReturns = true,
+sessionID = "ses_1",
+activityStore = fakeActivities(),
+) {
 const calls: string[] = []
 const onRemove = createWorktrunkRemoval({
+sessionID,
+getActivity: activityStore.getActivity,
+setActivity: activityStore.setActivity,
 removeWorktrunk,
 toast: (message) => calls.push(`toast:${message}`),
 closeTab: () => {
@@ -358,37 +401,104 @@ calls.push("close")
 return closeReturns
 },
 navigateHome: () => calls.push("home"),
+closeDelayMs: 5,
 })
-return { onRemove, calls }
+return { onRemove, calls, activities: activityStore.activities, activityChanges: activityStore.changes }
 }
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
 
-test("success toasts, closes the tab, and lands on home — in that order", async () => {
+test("success animates, toasts, waits, closes the tab, and lands on home", async () => {
+const { onRemove, calls, activities, activityChanges } = fakeDeps(() =>
+Promise.resolve({ ok: true, message: "Removed worktree repo.x", pull: { status: "pulled" } }),
+)
+onRemove()
+expect(activities.ses_1).toEqual({ phase: "in-flight" })
+await tick()
+expect(calls).toEqual(["toast:Removed worktree repo.x"])
+expect(activities.ses_1).toEqual({ phase: "closing" })
+await tick(10)
+expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home"])
+expect(activities.ses_1).toBeUndefined()
+expect(activityChanges).toEqual(["ses_1:in-flight", "ses_1:closing", "ses_1:clear"])
+})
+
+test("a skipped pull runs the closing sequence and home navigation even when close returns false", async () => {
+const { onRemove, calls } = fakeDeps(
+() => Promise.resolve({ ok: true, message: "Removed worktree repo.x", pull: { status: "skipped" } }),
+false,
+)
+onRemove()
+await tick(10)
+expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home"])
+})
+
+test("a legacy success without a pull outcome still closes", async () => {
 const { onRemove, calls } = fakeDeps(() => Promise.resolve({ ok: true, message: "Removed worktree repo.x" }))
 onRemove()
-await tick()
+await tick(10)
 expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home"])
 })
 
-test("a false-returning close (single-tab host) still navigates home", async () => {
-const { onRemove, calls } = fakeDeps(() => Promise.resolve({ ok: true, message: "Removed worktree repo.x" }), false)
+test("a refused removal only toasts, clears activity, and keeps the view", async () => {
+const { onRemove, calls, activities } = fakeDeps(() => Promise.resolve({ ok: false, message: "wt remove refused: dirty" }))
 onRemove()
-await tick()
-expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home"])
-})
-
-test("a refused removal only toasts and keeps the view", async () => {
-const { onRemove, calls } = fakeDeps(() => Promise.resolve({ ok: false, message: "wt remove refused: dirty" }))
-onRemove()
-await tick()
+await tick(10)
 expect(calls).toEqual(["toast:wt remove refused: dirty"])
+expect(activities.ses_1).toBeUndefined()
 })
 
-test("an RPC rejection only toasts the failure", async () => {
-const { onRemove, calls } = fakeDeps(() => Promise.reject(new Error("boom")))
+test("an RPC rejection only toasts the failure and clears activity", async () => {
+const { onRemove, calls, activities } = fakeDeps(() => Promise.reject(new Error("boom")))
 onRemove()
-await tick()
+await tick(10)
 expect(calls).toEqual(["toast:Worktree removal failed: boom"])
+expect(activities.ses_1).toBeUndefined()
+})
+
+test("a failed pull holds the exact error row and never closes", async () => {
+const { onRemove, calls, activities } = fakeDeps(() =>
+Promise.resolve({
+ok: true,
+message: "Removed worktree repo.x",
+pull: { status: "failed", error: "git pull failed: fast-forward refused" },
+}),
+)
+onRemove()
+await tick(10)
+expect(calls).toEqual(["toast:Removed worktree repo.x"])
+expect(activities.ses_1).toEqual({ phase: "failed", error: "git pull failed: fast-forward refused" })
+})
+
+test("repeat clicks while in flight send only one removal request", async () => {
+let requests = 0
+let resolveRemoval: (result: RemovalResult) => void = () => {}
+const pending = new Promise<RemovalResult>((resolve) => {
+resolveRemoval = resolve
+})
+const { onRemove, activities } = fakeDeps(() => {
+requests += 1
+return pending
+})
+onRemove()
+onRemove()
+expect(requests).toBe(1)
+expect(activities.ses_1).toEqual({ phase: "in-flight" })
+resolveRemoval({ ok: true, message: "done", pull: { status: "skipped" } })
+await tick(10)
+})
+
+test("closing one session preserves another session's activity", async () => {
+const store = fakeActivities({ ses_other: { phase: "failed", error: "keep this" } })
+const { onRemove, activities } = fakeDeps(
+() => Promise.resolve({ ok: true, message: "done", pull: { status: "pulled" } }),
+true,
+"ses_1",
+store,
+)
+onRemove()
+await tick(10)
+expect(activities.ses_1).toBeUndefined()
+expect(activities.ses_other).toEqual({ phase: "failed", error: "keep this" })
 })
 })
 

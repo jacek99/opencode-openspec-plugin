@@ -1,6 +1,7 @@
 import { Rpc } from "@opencode/plugin/rpc"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import { isSnapshot, type Snapshot } from "./state.ts"
+import type { RemovalResult } from "./worktrunk.ts"
 
 // Standard Schema validators, NOT JSON Schema literals: the host converts JSON Schema to
 // Effect Schema and re-encodes values, which dropped proposal fields on the wire and then
@@ -42,15 +43,23 @@ const sessionIdSchema: StandardSchemaV1<unknown, { sessionID: string }> = {
 }
 /** Passthrough validator for the removal result: the toast text rides the RPC result,
  * not an event — events are location-scoped and the session has moved home by then. */
-const removalSchema: StandardSchemaV1<unknown, { ok: boolean; message: string }> = {
+const removalSchema: StandardSchemaV1<unknown, RemovalResult> = {
   "~standard": {
     version: 1,
     vendor: "openspec",
     validate: (value: unknown) => {
-      const result = value as { ok?: unknown; message?: unknown } | null
-      return typeof result?.ok === "boolean" && typeof result.message === "string"
-        ? { value: value as { ok: boolean; message: string } }
-        : { issues: [{ message: "invalid worktrunk removal output" }] }
+      const result = value as { ok?: unknown; message?: unknown; pull?: unknown } | null
+      if (typeof result?.ok !== "boolean" || typeof result.message !== "string") {
+        return { issues: [{ message: "invalid worktrunk removal output" }] }
+      }
+      if (result.pull !== undefined) {
+        const pull = result.pull as { status?: unknown; error?: unknown } | null
+        const validStatus = pull?.status === "pulled" || pull?.status === "skipped" || pull?.status === "failed"
+        if (!validStatus || (pull.error !== undefined && typeof pull.error !== "string")) {
+          return { issues: [{ message: "invalid worktrunk removal output" }] }
+        }
+      }
+      return { value: value as RemovalResult }
     },
   },
 }

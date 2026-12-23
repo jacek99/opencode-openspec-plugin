@@ -1,11 +1,23 @@
 import { describe, expect, test } from "bun:test"
-import { cliLogLine, initCli } from "./cli.ts"
+import { cliLogLine, initCli, spawnPiped } from "./cli.ts"
 import type { Exec } from "./cli.ts"
 
 const stub = (stdout: string, exitCode = 0): Exec => async () => ({ stdout, exitCode })
 const throwing: Exec = async () => {
   throw new Error("spawn failed")
 }
+
+describe("spawnPiped", () => {
+  test("kills a long-running command and returns the timeout sentinel", async () => {
+    const result = await spawnPiped("sleep")(["5"], { timeoutMs: 50 })
+    expect(result).toEqual({ stdout: "", exitCode: -1, stderr: "timed out" })
+  })
+
+  test("returns a fast command's normal result before its timeout", async () => {
+    const result = await spawnPiped("printf")(["ok"], { timeoutMs: 1000 })
+    expect(result).toEqual({ stdout: "ok", exitCode: 0, stderr: "" })
+  })
+})
 
 describe("initCli", () => {
   test("accepts supported CLI versions", async () => {
