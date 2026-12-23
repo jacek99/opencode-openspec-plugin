@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs"
+import { realpath } from "node:fs/promises"
 import { Plugin } from "@opencode/plugin/effect"
 import { Effect } from "effect"
 import { createPromptHandler, createSessionBinder } from "./skills.ts"
@@ -110,6 +111,7 @@ export default Plugin.define({
         projectID: ctx.location.project.id,
         projectCanonical: ctx.location.project.canonical,
         directory: ctx.location.directory,
+        realpath,
         sessionDirectory,
         sessionPromptTexts,
         sessionMove: (input) =>
@@ -119,8 +121,6 @@ export default Plugin.define({
               directory: input.directory as typeof ctx.location.directory,
             }),
           ),
-        worktreeCreate: (input) =>
-        Effect.runPromise(ctx.worktree.create({ projectID: input.projectID as typeof ctx.location.project.id, name: input.name })),
         worktreeRefresh: (input) =>
           Effect.runPromise(
             ctx.worktree.refresh({ projectID: input.projectID as typeof ctx.location.project.id }),

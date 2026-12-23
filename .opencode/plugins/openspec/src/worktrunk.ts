@@ -43,8 +43,10 @@ export function originalPromptTexts(
   return prompt !== undefined && prompt.text !== undefined ? [prompt.text] : []
 }
 
-/** The three integration tiers (D2): tier 1 = worktrunk registered with the host, tier 2
- * = wt CLI on PATH without the registration, tier 3 = inactive. */
+/** The three integration tiers (D2): wt on PATH is a precondition for any active tier
+ * (guard-worktree-creation). Tier 1 = worktrunk registered with the host (strategy tag
+ * or plugin id) with wt on PATH, tier 2 = wt on PATH without the registration, tier 3
+ * = inactive — no CLI means the user manages worktrees manually. */
 export type Tier = "tier-1" | "tier-2" | "tier-3"
 
 /** What classification reads, injected so tests drive it without a host (D2): the
@@ -56,14 +58,31 @@ export type ClassifyDeps = {
   readonly wtOnPath: boolean
 }
 
+/** guard-worktree-creation: wt must hand back a NEW worktree directory, never the
+ * canonical main checkout or the session's current directory (the checkout the user
+ * returns to after the session). Realpath comparison catches a symlinked alias of
+ * home; a violation throws into D9's existing creation-failure degrade. Reusing an
+ * existing feature worktree (same branch, previous session) is still allowed. */
+async function assertAdditiveCreation(deps: CreateDeps, directory: string, sessionDir: string): Promise<void> {
+  const [returned, canonical, session] = await Promise.all([
+    deps.realpath(directory),
+    deps.realpath(deps.projectCanonical),
+    deps.realpath(sessionDir),
+  ])
+  if (returned === canonical || returned === session) {
+    throw new Error(`wt returned an existing checkout instead of a new worktree: ${directory}`)
+  }
+}
+
 /** Strategy tag and plugin id match case-insensitively (design Risks hedge). The
  * plugin-id route covers a fresh worktrunk-plugin install whose inventory has no
  * strategy-tagged entry yet. */
 export function classify({ worktreeStrategies, pluginIds, wtOnPath }: ClassifyDeps): Tier {
+  if (!wtOnPath) return "tier-3"
   const byStrategy = worktreeStrategies.some((strategy) => strategy?.toLowerCase() === "worktrunk")
   const byPlugin = pluginIds.some((id) => id?.toLowerCase().includes("worktrunk"))
   if (byStrategy || byPlugin) return "tier-1"
-  return wtOnPath ? "tier-2" : "tier-3"
+  return "tier-2"
 }
 
 // ---------------------------------------------------------------------------
@@ -79,26 +98,22 @@ export type CreateDeps = {
   readonly sessionDirectory: (sessionID: string) => Promise<string>
   readonly sessionPromptTexts: (sessionID: string) => Promise<readonly string[]>
   readonly sessionMove: (input: { sessionID: string; directory: string }) => Promise<unknown>
-  readonly worktreeCreate: (input: { projectID: string; name: string }) => Promise<{ directory: string }>
   readonly worktreeRefresh: (input: { projectID: string }) => Promise<void>
+  readonly realpath: (directory: string) => Promise<string>
   readonly wtExec: Exec
   readonly logWarning: (message: string, error: unknown) => void
   readonly emitToast: (folder: string) => void
-}
-
-/** Tier 1: create through the host worktree API — it routes through the registered
- * worktrunk strategy (`name` becomes the new branch, the strategy picks the directory). */
-export async function createTier1(deps: CreateDeps, branch: string): Promise<{ directory: string }> {
-  return deps.worktreeCreate({ projectID: deps.projectID, name: branch })
 }
 
 /** wt's switch arguments (D4): `--no-cd` keeps wt from changing our process directory,
  * `-y` skips approval prompts, `--format json` prints one structured result to stdout. */
 const WT_ARGS = ["switch", "--create", "--no-cd", "-y", "--format", "json"] as const
 
-/** Tier 2: spawn wt directly; its stdout parses even on a nonzero exit (worktrunk docs),
- * then `worktree.refresh` records the out-of-band worktree in the host inventory. */
-export async function createTier2(deps: CreateDeps, branch: string): Promise<{ directory: string }> {
+/** Both tiers create the same way (guard-worktree-creation: one `wt switch --create`
+ * route, no host worktree-API fallback); its stdout parses even on a nonzero exit
+ * (worktrunk docs), then `worktree.refresh` records the out-of-band worktree in the
+ * host inventory. */
+export async function createViaWt(deps: CreateDeps, branch: string): Promise<{ directory: string }> {
   const out = await deps.wtExec([...WT_ARGS, branch], { cwd: deps.directory })
   const directory = parseWtDirectory(out.stdout)
   if (directory === undefined) {
@@ -379,9 +394,8 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     }
     const branch = branchFor(changeName, scanIssueId(texts))
     try {
-      const { directory } = current === "tier-1"
-        ? await createTier1(deps, branch)
-        : await createTier2(deps, branch)
+      const { directory } = await createViaWt(deps, branch)
+      await assertAdditiveCreation(deps, directory, sessionDir)
       try {
         await deps.storageSet(
           recordKey(directory),

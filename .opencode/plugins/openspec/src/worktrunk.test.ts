@@ -7,8 +7,7 @@ import type { Snapshot } from "./state.ts"
 import {
  branchFor,
  classify,
- createTier1,
- createTier2,
+ createViaWt,
  createWorktrunkTrigger,
  folderName,
  originalPromptTexts,
@@ -98,15 +97,19 @@ describe("classify", () => {
  const no = { worktreeStrategies: [], pluginIds: [], wtOnPath: false } as const
 
  test("tier 1 via a worktrunk strategy in the inventory", () => {
-  expect(classify({ ...no, worktreeStrategies: [undefined, "Worktrunk"] })).toBe("tier-1")
-  expect(classify({ ...no, worktreeStrategies: ["worktrunk"] })).toBe("tier-1")
+  expect(classify({ ...no, wtOnPath: true, worktreeStrategies: [undefined, "Worktrunk"] })).toBe("tier-1")
+  expect(classify({ ...no, wtOnPath: true, worktreeStrategies: ["worktrunk"] })).toBe("tier-1")
  })
 
  test("tier 1 via the worktrunk plugin id (fresh install fallback)", () => {
-  expect(classify({ ...no, pluginIds: ["worktrunk"] })).toBe("tier-1")
-  expect(classify({ ...no, pluginIds: [undefined, "opencode-worktrunk"] })).toBe("tier-1")
+  expect(classify({ ...no, wtOnPath: true, pluginIds: ["worktrunk"] })).toBe("tier-1")
+  expect(classify({ ...no, wtOnPath: true, pluginIds: [undefined, "opencode-worktrunk"] })).toBe("tier-1")
  })
 
+ test("wt missing means tier 3 even with host registration", () => {
+  expect(classify({ ...no, worktreeStrategies: ["worktrunk"] })).toBe("tier-3")
+  expect(classify({ ...no, pluginIds: ["opencode-worktrunk"] })).toBe("tier-3")
+ })
  test("tier 2 when wt is on PATH without any registration", () => {
   expect(classify({ ...no, wtOnPath: true })).toBe("tier-2")
  })
@@ -132,30 +135,14 @@ const baseCreateDeps: CreateDeps = {
  sessionDirectory: () => Promise.resolve(CANONICAL),
  sessionPromptTexts: () => Promise.resolve([]),
  sessionMove: () => Promise.resolve(undefined),
- worktreeCreate: () => Promise.resolve({ directory: "/repo/.wt/feature/x" }),
  worktreeRefresh: () => Promise.resolve(undefined),
+  realpath: (directory) => Promise.resolve(directory),
  wtExec: () => Promise.resolve({ stdout: "", exitCode: 0 }),
  logWarning: () => undefined,
  emitToast: () => undefined,
 }
 
-describe("createTier1", () => {
- test("creates through the host API with the branch as name", async () => {
-  const calls: unknown[] = []
-  const deps = {
-   ...baseCreateDeps,
-   worktreeCreate: (input: { projectID: string; name: string }) => {
-    calls.push(input)
-    return Promise.resolve({ directory: "/repo/.wt/feature/JIRA-1-x" })
-   },
-  }
-  const created = await createTier1(deps, "feature/JIRA-1-x")
-  expect(created).toEqual({ directory: "/repo/.wt/feature/JIRA-1-x" })
-  expect(calls).toEqual([{ projectID: "proj_1", name: "feature/JIRA-1-x" }])
- })
-})
-
-describe("createTier2", () => {
+describe("createViaWt", () => {
  test("spawns the pinned wt command shape and refreshes the inventory", async () => {
   const calls: { args: string[]; options?: { cwd?: string } }[] = []
   let refreshes = 0
@@ -170,7 +157,7 @@ describe("createTier2", () => {
     return Promise.resolve(undefined)
    },
   }
-  const created = await createTier2(deps, "feature/JIRA-1-x")
+  const created = await createViaWt(deps, "feature/JIRA-1-x")
   expect(created).toEqual({ directory: "/repo/.wt/feature/JIRA-1-x" })
   expect(calls).toEqual([
    {
@@ -186,7 +173,7 @@ describe("createTier2", () => {
    ...baseCreateDeps,
    wtExec: () => Promise.resolve({ stdout: '{"path":"/repo/.wt/bug/x"}', exitCode: 1 }),
   }
-  expect(await createTier2(deps, "bug/x")).toEqual({ directory: "/repo/.wt/bug/x" })
+  expect(await createViaWt(deps, "bug/x")).toEqual({ directory: "/repo/.wt/bug/x" })
  })
 
  test("abandons when the output carries no directory", async () => {
@@ -194,7 +181,7 @@ describe("createTier2", () => {
    ...baseCreateDeps,
    wtExec: () => Promise.resolve({ stdout: 'not json at all', exitCode: 3 }),
   }
-  expect(createTier2(deps, "feature/x")).rejects.toThrow("no worktree directory")
+  expect(createViaWt(deps, "feature/x")).rejects.toThrow("no worktree directory")
  })
 })
 
@@ -240,7 +227,6 @@ type TriggerHarness = {
  deps: WorktrunkTriggerDeps
  moved: { sessionID: string; directory: string }[]
  toasts: string[]
- creates: { projectID: string; name: string }[]
  spawns: string[]
  warns: [string, unknown][]
  saved: [string, string][]
@@ -253,7 +239,6 @@ const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): Trig
  const harness: TriggerHarness = {
   moved: [],
   toasts: [],
-  creates: [],
   spawns: [],
   warns: [],
   saved: [],
@@ -267,10 +252,6 @@ const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): Trig
    sessionMove: (input) => {
     harness.moved.push(input)
     return Promise.resolve(undefined)
-   },
-   worktreeCreate: (input) => {
-    harness.creates.push(input)
-    return Promise.resolve({ directory: "/repo/.wt/feature/JIRA-99-x" })
    },
    wtExec: (args) => {
     harness.spawns.push(args.join(" "))
@@ -324,49 +305,41 @@ describe("createWorktrunkTrigger", () => {
   expect(harness.moved).toEqual([{ sessionID: "ses_1", directory: "/repo/.wt/feature/JIRA-99-x" }])
  })
 
- test("tier 1 routes through the host create", async () => {
-  const harness = makeTriggerHarness({
-   worktreeList: () => Promise.resolve([{ directory: CANONICAL, strategy: "worktrunk" }]),
-   wtOnPath: () => false,
+  test("tier 1 spawns the same wt command (no host worktree API)", async () => {
+    const harness = makeTriggerHarness({
+      worktreeList: () => Promise.resolve([{ directory: CANONICAL, strategy: "worktrunk" }]),
+    })
+    const { trigger } = createWorktrunkTrigger(harness.deps)
+    trigger("ses_1", newChangeCommand)
+    await Bun.sleep(0)
+    expect(harness.spawns.join(" ")).toContain("switch --create")
+    expect(harness.spawns.join(" ")).toContain("feature/JIRA-99-sidebar-tweak")
+    expect(harness.moved).toEqual([{ sessionID: "ses_1", directory: "/repo/.wt/feature/JIRA-99-x" }])
   })
-  const { trigger } = createWorktrunkTrigger(harness.deps)
-  trigger("ses_1", newChangeCommand)
-  await Bun.sleep(0)
-  expect(harness.creates).toEqual([{ projectID: "proj_1", name: "feature/JIRA-99-sidebar-tweak" }])
-  expect(harness.spawns).toEqual([])
- })
 
- test("no id in the original prompt omits the issue segment", async () => {
-  const harness = makeTriggerHarness({
-   sessionPromptTexts: () => Promise.resolve([]),
-   worktreeList: () => Promise.resolve([{ directory: CANONICAL, strategy: "worktrunk" }]),
-   wtOnPath: () => false,
+  test("no id in the original prompt omits the issue segment", async () => {
+    const harness = makeTriggerHarness({ sessionPromptTexts: () => Promise.resolve([]) })
+    const { trigger } = createWorktrunkTrigger(harness.deps)
+    trigger("ses_1", newChangeCommand)
+    await Bun.sleep(0)
+    expect(harness.spawns[0]).toContain("feature/sidebar-tweak")
+    expect(harness.spawns[0]).not.toContain("JIRA-99")
   })
-  const { trigger } = createWorktrunkTrigger(harness.deps)
-  trigger("ses_1", newChangeCommand)
-  await Bun.sleep(0)
-  expect(harness.creates).toEqual([{ projectID: "proj_1", name: "feature/sidebar-tweak" }])
- })
 
- test("a prompt-texts lookup failure logs and creates without an id", async () => {
-  const harness = makeTriggerHarness({
-   sessionPromptTexts: () => Promise.reject(new Error("context down")),
-   worktreeList: () => Promise.resolve([{ directory: CANONICAL, strategy: "worktrunk" }]),
-   wtOnPath: () => false,
+  test("a prompt-texts lookup failure logs and creates without an id", async () => {
+    const harness = makeTriggerHarness({ sessionPromptTexts: () => Promise.reject(new Error("context down")) })
+    const { trigger } = createWorktrunkTrigger(harness.deps)
+    trigger("ses_1", newChangeCommand)
+    await Bun.sleep(0)
+    expect(harness.warns.map(([message]) => message)).toContain("OpenSpec worktrunk message scan failed")
+    expect(harness.spawns[0]).toContain("feature/sidebar-tweak")
   })
-  const { trigger } = createWorktrunkTrigger(harness.deps)
-  trigger("ses_1", newChangeCommand)
-  await Bun.sleep(0)
-  expect(harness.warns.map(([message]) => message)).toContain("OpenSpec worktrunk message scan failed")
-  expect(harness.creates).toEqual([{ projectID: "proj_1", name: "feature/sidebar-tweak" }])
- })
 
  test("a --change command on an existing change does not create", async () => {
   const harness = makeTriggerHarness()
   const { trigger } = createWorktrunkTrigger(harness.deps)
   trigger("ses_1", "openspec status --change sidebar-tweak --json")
   await Bun.sleep(0)
-  expect(harness.creates).toEqual([])
   expect(harness.spawns).toEqual([])
   expect(harness.moved).toEqual([])
  })
@@ -379,7 +352,7 @@ describe("createWorktrunkTrigger", () => {
   const { trigger } = createWorktrunkTrigger(harness.deps)
   trigger("ses_1", newChangeCommand)
   await Bun.sleep(0)
-  expect(harness.creates).toEqual([])
+  expect(harness.spawns).toEqual([])
   expect(harness.moved).toEqual([])
  })
 
@@ -409,7 +382,6 @@ describe("createWorktrunkTrigger", () => {
   const { trigger } = createWorktrunkTrigger(harness.deps)
   trigger("ses_1", newChangeCommand)
   await Bun.sleep(0)
-  expect(harness.creates).toEqual([])
   expect(harness.spawns).toEqual([])
  })
 
@@ -436,30 +408,31 @@ describe("createWorktrunkTrigger", () => {
   await Bun.sleep(0)
   expect(lookups).toBe(0)
   expect(classifications).toBe(0)
-  expect(harness.creates).toEqual([])
   expect(harness.spawns).toEqual([])
   expect(harness.toasts).toEqual([])
   expect(harness.moved).toEqual([])
  })
 
- test("creation failure degrades silently for the project: no move, logged, inactive after", async () => {
-  const harness = makeTriggerHarness({
-   worktreeList: () => Promise.resolve([{ directory: CANONICAL, strategy: "worktrunk" }]),
-   wtOnPath: () => false,
-   worktreeCreate: () => Promise.reject(new Error("branch exists")),
+  test("creation failure degrades silently for the project: no move, logged, inactive after", async () => {
+    const harness = makeTriggerHarness({
+      worktreeList: () => Promise.resolve([{ directory: CANONICAL, strategy: "worktrunk" }]),
+      wtExec: (args) => {
+        harness.spawns.push(args.join(" "))
+        return Promise.reject(new Error("branch exists"))
+      },
+    })
+    const { trigger } = createWorktrunkTrigger(harness.deps)
+    trigger("ses_1", newChangeCommand)
+    await Bun.sleep(0)
+    expect(harness.moved).toEqual([])
+    expect(harness.warns.length).toBe(1)
+    // Degraded: a later trigger with wt back does nothing at all.
+    harness.warns.length = 0
+    trigger("ses_2", newChangeCommand)
+    await Bun.sleep(0)
+    expect(harness.spawns.length).toBe(1)
+    expect(harness.warns).toEqual([])
   })
-  const { trigger } = createWorktrunkTrigger(harness.deps)
-  trigger("ses_1", newChangeCommand)
-  await Bun.sleep(0)
-  expect(harness.moved).toEqual([])
-  expect(harness.warns.length).toBe(1)
-  // Degraded: a later trigger with wt back does nothing at all.
-  harness.warns.length = 0
-  trigger("ses_2", newChangeCommand)
-  await Bun.sleep(0)
-  expect(harness.creates).toEqual([])
-  expect(harness.warns).toEqual([])
- })
 
  test("wt missing mid-flight (tier 2 spawn fails) degrades the same way", async () => {
   const harness = makeTriggerHarness({
@@ -470,6 +443,56 @@ describe("createWorktrunkTrigger", () => {
   await Bun.sleep(0)
   expect(harness.moved).toEqual([])
   expect(harness.warns.length).toBe(1)
+ })
+})
+
+describe("creation guard (guard-worktree-creation)", () => {
+ const rejects = async (harness: ReturnType<typeof makeTriggerHarness>) => {
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(harness.saved).toEqual([])
+  expect(harness.toasts).toEqual([])
+  expect(harness.moved).toEqual([])
+  expect(harness.warns.length).toBe(1)
+  expect(harness.warns[0]?.[0]).toBe("OpenSpec worktrunk creation failed")
+ }
+
+ test("rejects the canonical main checkout as the returned directory", async () => {
+  await rejects(makeTriggerHarness({
+   wtExec: () => Promise.resolve({ stdout: `{"dir":"${CANONICAL}"}`, exitCode: 0 }),
+  }))
+ })
+
+ test("rejects the session's current directory as the returned directory", async () => {
+  await rejects(makeTriggerHarness({
+   sessionDirectory: () => Promise.resolve("/repo/docs/deep"),
+   wtExec: () => Promise.resolve({ stdout: '{"dir":"/repo/docs/deep"}', exitCode: 0 }),
+  }))
+ })
+
+ test("rejects a symlinked alias of the canonical checkout (realpath)", async () => {
+  await rejects(makeTriggerHarness({
+   realpath: (directory: string) => Promise.resolve(directory === "/alias/repo" ? CANONICAL : directory),
+   wtExec: () => Promise.resolve({ stdout: '{"dir":"/alias/repo"}', exitCode: 0 }),
+  }))
+ })
+
+ test("accepts a reused feature worktree and moves the session", async () => {
+  const harness = makeTriggerHarness()
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(harness.saved.length).toBe(1)
+  expect(harness.toasts).toEqual(["JIRA-99-x"])
+  expect(harness.moved).toEqual([{ sessionID: "ses_1", directory: "/repo/.wt/feature/JIRA-99-x" }])
+  expect(harness.warns).toEqual([])
+ })
+
+ test("a wt result with no directory degrades with no side effects", async () => {
+  await rejects(makeTriggerHarness({
+   wtExec: () => Promise.resolve({ stdout: "{}", exitCode: 0 }),
+  }))
  })
 })
 
