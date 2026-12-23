@@ -80,7 +80,7 @@ img { display: block; max-width: 100%; }
   border-bottom: 1px solid var(--hairline);
 }
 .nav-bar-inner {
-  height: 84px;
+  min-height: 84px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -111,6 +111,7 @@ img { display: block; max-width: 100%; }
 .nav-pill-active:hover { background: var(--surface-strong); color: var(--charcoal); }
 .nav-item { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .nav-item-sub { font-size: 11px; line-height: 14px; color: var(--ink-subtle); text-align: center; }
+.nav-menu-toggle { display: none; border: 0; font-family: inherit; cursor: pointer; }
 
 /* hero-statement: bold sans lead flowing into serif at the same size */
 .hero-statement { padding: var(--section) 0; }
@@ -290,4 +291,24 @@ img { display: block; max-width: 100%; }
   .screenshot-cols { grid-template-columns: 1fr; }
   .statement { font-size: 28px; line-height: 36px; }
   .section-intro { font-size: 18px; line-height: 27px; }
+  /* hamburger only once site.js adds html.js — no-JS keeps the wrapped pills.
+     Scoped to .nav-bar so the footer pills are untouched. */
+  html.js .nav-menu-toggle { display: inline-flex; }
+  html.js .nav-bar .nav-pills { display: none; }
+  /* menu opens as a panel over the page — content below stays put */
+  html.js .nav-bar.menu-open .nav-pills {
+    display: flex;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sm);
+    padding: var(--sm) var(--lg) var(--md);
+    background: var(--canvas);
+    border-bottom: 1px solid var(--hairline);
+  }
+  /* stacked pills sit flush right, under the toggle */
+  html.js .nav-bar.menu-open .nav-item { align-items: flex-end; }
 }
