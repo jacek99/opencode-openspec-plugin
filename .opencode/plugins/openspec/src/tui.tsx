@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { LocationRef } from "@opencode/client"
 import { createSignal, For, onCleanup, Show } from "solid-js"
 import type { RGBA, TextNodeOptions } from "@opentui/core"
+import { onAnimationTick } from "@opentui/solid"
 import { openspecRpc } from "./rpc.ts"
 import type { RemovalResult } from "./worktrunk.ts"
 import { createReadyActionLauncher, launchAction } from "./launcher.ts"
@@ -12,6 +13,22 @@ const ERROR_ROW = "openspec CLI unavailable (requires >= 1.11.0 < 3)"
 const EMPTY_ROW = "No active proposals"
 const BAR_CELLS = 10
 export const FOOTER_MAX_WIDTH = 40
+
+const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const
+export type RemovalActivity = { phase: "in-flight" | "closing" | "failed"; error?: string }
+
+export function spinnerChar(frame: number): string {
+  return SPINNER_FRAMES[frame % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0]
+}
+
+export function closingLabel(frame: number): string {
+  return `Closing session${".".repeat(1 + frame % 4)}`
+}
+
+function RemovalAnimationClock(props: { onTick: () => void }) {
+  onAnimationTick(10, props.onTick)
+  return null
+}
 
 /** What the store needs from the RPC client: one method, two events. Structural so the
  * mocked-RPC tests can drive it without an OpenCode host. */
@@ -105,29 +122,46 @@ export function createSnapshotStore(
   }
 }
 
-/** Removal click: RPC → result toast, and only on success the home-screen reset —
-* close the removed session's tab (its `false` single-tab return is ignored) then navigate home.
-* The moved session's history is preserved by construction: no session API is a
-* dependency, so the reset cannot delete it. Failures only toast and keep the view.
-* Spec: worktrunk-integration / Removal resets the TUI to the home screen. */
+/** Removal click: animate the RPC lifecycle, then close only after a successful pull
+* (or legacy result) has shown its closing message for one second. The moved session's
+* history is preserved by construction: no session API is a dependency. */
 export function createWorktrunkRemoval(deps: {
+sessionID: string
+getActivity: (sessionID: string) => RemovalActivity | undefined
+setActivity: (sessionID: string, activity: RemovalActivity | undefined) => void
 removeWorktrunk: () => Promise<RemovalResult>
 toast: (message: string) => void
 closeTab: () => boolean
 navigateHome: () => void
+closeDelayMs?: number
 }) {
+const closeDelayMs = deps.closeDelayMs ?? 1000
 return () => {
+if (deps.getActivity(deps.sessionID) !== undefined) return
+deps.setActivity(deps.sessionID, { phase: "in-flight" })
 void deps
 .removeWorktrunk()
 .then((result) => {
 deps.toast(result.message)
-if (!result.ok) return
+if (!result.ok) {
+deps.setActivity(deps.sessionID, undefined)
+return
+}
+if (result.pull?.status === "failed") {
+deps.setActivity(deps.sessionID, { phase: "failed", error: result.pull.error })
+return
+}
+deps.setActivity(deps.sessionID, { phase: "closing" })
+setTimeout(() => {
 deps.closeTab()
 deps.navigateHome()
+deps.setActivity(deps.sessionID, undefined)
+}, closeDelayMs)
 })
-.catch((error: unknown) =>
-deps.toast(`Worktree removal failed: ${error instanceof Error ? error.message : String(error)}`),
-)
+.catch((error: unknown) => {
+deps.setActivity(deps.sessionID, undefined)
+deps.toast(`Worktree removal failed: ${error instanceof Error ? error.message : String(error)}`)
+})
 }
 }
 
@@ -213,6 +247,19 @@ function activityRow(activity: ActivityPhase | undefined, theme: PanelTheme) {
   return <text wrapMode="none" selectable={false} fg={theme.text.muted}>{stateLabel(activity)}</text>
 }
 
+function removalActivityRow(activity: RemovalActivity | undefined, theme: PanelTheme, frame: number) {
+  if (activity === undefined) return null
+  const failed = activity.phase === "failed"
+  const label = activity.phase === "in-flight"
+    ? `${spinnerChar(frame)} Removing worktree & pulling upstream...`
+    : failed
+      ? activity.error ?? "git pull failed"
+      : closingLabel(frame)
+  return (
+    <text wrapMode="none" selectable={false} fg={failed ? theme.text.feedback.error.base : theme.text.base}>{label}</text>
+  )
+}
+
 /** Pure map from Snapshot × collapsed to panel content — everything the panel shows is decided here.
  * `onReadyAction` is optional so headless render tests can drive the panel unwired.
  * Exported for the headless render tests (tui.render.test.tsx). */
@@ -223,6 +270,8 @@ export function PanelContent(
   onToggle: () => void,
   onReadyAction?: OnReadyAction,
   onRemoveWorktrunk?: () => void,
+  activity?: RemovalActivity,
+  frame = 0,
 ) {
   if (snapshot.kind === "no-root") return null
   // Core's sidebar title idiom (mcp/todo/limit): the triangle stays non-bold, the name renders in
@@ -252,6 +301,7 @@ export function PanelContent(
     return (
       <box>
         {title}
+        {removalActivityRow(activity, theme, frame)}
         {newest === undefined ? (
           activityRow(snapshot.activity, theme)
         ) : (
@@ -267,6 +317,7 @@ export function PanelContent(
   return (
     <box>
       {title}
+      {removalActivityRow(activity, theme, frame)}
       {snapshot.worktrunkRemove === true ? (
         // Gated server-side: the change has left the active list. Click moves the session
         // home and removes the worktree; the outcome arrives as a toast via the RPC result.
@@ -346,6 +397,7 @@ export default Plugin.define({
   id: "opencode-openspec",
   setup: (context) => {
     const [collapsed, setCollapsed] = createSignal(false)
+    const [removalActivities, setRemovalActivities] = createSignal<Record<string, RemovalActivity>>({})
     // Count of our sidebar slot trees currently mounted. The host unmounts sidebar.content
     // claims when the whole sidebar hides (Ctrl+X B), so the claim's mount lifecycle is the
     // only observable for host visibility — the opencode-quota mechanism, count included:
@@ -363,6 +415,7 @@ export default Plugin.define({
     // opencode-quota's live-proven shape: its SidebarPanel registers this identical
     // cleanup in the component body.
     const SidebarSlot = (props: { sessionID: string }) => {
+      const [removalFrame, setRemovalFrame] = createSignal(0)
       setSidebarMounts((n) => n + 1)
       onCleanup(() => setSidebarMounts((n) => n - 1))
       // Every re-mount (new session, tab switch, sidebar toggle) re-fetches the current
@@ -382,6 +435,15 @@ export default Plugin.define({
         status: (sessionID) => context.data.session.status(sessionID),
       })
       const onRemoveWorktrunk = createWorktrunkRemoval({
+        sessionID: props.sessionID,
+        getActivity: (sessionID) => removalActivities()[sessionID],
+        setActivity: (sessionID, activity) =>
+          setRemovalActivities((current) => {
+            const next = { ...current }
+            if (activity === undefined) delete next[sessionID]
+            else next[sessionID] = activity
+            return next
+          }),
         removeWorktrunk: () =>
           context.client.rpc(openspecRpc).removeWorktrunk({ sessionID: props.sessionID }, { location: context.location }),
         toast: (message) => context.ui.toast.show({ message, duration: 5000 }),
@@ -396,7 +458,23 @@ export default Plugin.define({
           {(() => {
             const snapshot = store.snapshot()
             if (!snapshot) return null
-            return PanelContent(snapshot, collapsed(), context.theme, () => setCollapsed(!collapsed()), onReadyAction, onRemoveWorktrunk)
+            return (
+              <>
+                <Show when={removalActivities()[props.sessionID] !== undefined}>
+                  <RemovalAnimationClock onTick={() => setRemovalFrame((frame) => frame + 1)} />
+                </Show>
+                {PanelContent(
+                  snapshot,
+                  collapsed(),
+                  context.theme,
+                  () => setCollapsed(!collapsed()),
+                  onReadyAction,
+                  onRemoveWorktrunk,
+                  removalActivities()[props.sessionID],
+                  removalFrame(),
+                )}
+              </>
+            )
           })()}
         </Show>
       )

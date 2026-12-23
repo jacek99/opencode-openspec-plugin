@@ -217,8 +217,10 @@ export type WorktreeRecord = {
  * lives in the worktree, both would collide on the same directory. */
 export const recordKey = (directory: string): string => `worktrunk:record:${directory}`
 
+export type PullOutcome = { status: "pulled" | "skipped" | "failed"; error?: string }
+
 /** Outcome of an explicit removal click; `message` is the user-facing toast text. */
-export type RemovalResult = { ok: boolean; message: string }
+export type RemovalResult = { ok: boolean; message: string; pull?: PullOutcome }
 
 /** `git status --porcelain=v1 --branch --untracked-files=normal` output reads as safe to
  * remove iff it is exactly the header line, the branch tracks an upstream (`...`), and the
@@ -415,23 +417,32 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     }
   }
 
-  /** D2-D4, run detached after a confirmed removal (D5): when the home checkout sits on
-   * the default branch, announce it in the session's history and `git pull --no-rebase --ff-only` the
-   * canonical checkout (home may be a subdirectory — same working tree). A detection
-   * failure logs and skips; a branch mismatch is the expected feature-branch case and
-   * skips silently. The job never rejects (D9). */
-  const refreshUpstream = async (sessionID: string, home: string): Promise<void> => {
-    const status = await deps.gitStatus(["status", "--porcelain=v1", "--branch", "--untracked-files=normal"], { cwd: home })
-    if (status.exitCode !== 0) throw new Error(`git status exited ${status.exitCode}`)
-    const header = status.stdout.split("\n")[0]
-    const head = header.startsWith("## ") ? header.slice(3).split("...")[0].trim() : undefined
-    if (head === undefined) throw new Error("git status produced no branch header")
-    const headRef = await deps.gitStatus(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: home })
-    if (headRef.exitCode !== 0 || headRef.stdout.trim() === "") {
-      throw new Error(`git symbolic-ref exited ${headRef.exitCode}`)
+  const PULL_TIMEOUT_MS = 30000
+
+  /** Awaited after a confirmed removal: announce and pull the canonical checkout when
+   * home sits on the default branch. Detection failures and branch mismatches log and
+   * skip; pull failures are outcomes, never a rejection of an otherwise successful removal. */
+  const refreshUpstream = async (sessionID: string, home: string): Promise<PullOutcome> => {
+    try {
+      const status = await deps.gitStatus(["status", "--porcelain=v1", "--branch", "--untracked-files=normal"], { cwd: home })
+      if (status.exitCode !== 0) throw new Error(`git status exited ${status.exitCode}`)
+      const header = status.stdout.split("\n")[0]
+      const head = header.startsWith("## ") ? header.slice(3).split("...")[0].trim() : undefined
+      if (head === undefined) throw new Error("git status produced no branch header")
+      const headRef = await deps.gitStatus(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: home })
+      if (headRef.exitCode !== 0 || headRef.stdout.trim() === "") {
+        throw new Error(`git symbolic-ref exited ${headRef.exitCode}`)
+      }
+      const defaultBranch = headRef.stdout.trim().replace(/^origin\//, "")
+      if (head !== defaultBranch) {
+        deps.logWarning("OpenSpec worktrunk upstream refresh skipped", new Error(`home branch ${head} differs from default ${defaultBranch}`))
+        return { status: "skipped" }
+      }
+    } catch (error) {
+      deps.logWarning("OpenSpec worktrunk upstream refresh failed", error)
+      return { status: "skipped" }
     }
-    const defaultBranch = headRef.stdout.trim().replace(/^origin\//, "")
-    if (head !== defaultBranch) return
+
     const notice = "Executing git pull to refresh upstream changes..."
     try {
       await deps.sessionSynthetic({ sessionID, text: notice, description: notice })
@@ -439,17 +450,26 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
       // The notice is best-effort; the pull itself still runs (D4).
       deps.logWarning("OpenSpec worktrunk pull notice failed", error)
     }
-    const pull = await deps.gitStatus(["pull", "--no-rebase", "--ff-only"], { cwd: deps.projectCanonical })
-    if (pull.exitCode === 0) return
+    const failed = async (error: string): Promise<PullOutcome> => {
+      try {
+        await deps.sessionSynthetic({ sessionID, text: error, description: "git pull failed" })
+      } catch (noticeError) {
+        deps.logWarning("OpenSpec worktrunk pull notice failed", noticeError)
+      }
+      return { status: "failed", error }
+    }
+    let pull: Awaited<ReturnType<Exec>>
     try {
-      await deps.sessionSynthetic({
-        sessionID,
-        text: `git pull failed: ${firstLine(pull.stderr || pull.stdout)}`,
-        description: "git pull failed",
+      pull = await deps.gitStatus(["pull", "--no-rebase", "--ff-only"], {
+        cwd: deps.projectCanonical,
+        timeoutMs: PULL_TIMEOUT_MS,
       })
     } catch (error) {
-      deps.logWarning("OpenSpec worktrunk pull notice failed", error)
+      return failed(`git pull failed: ${firstLine(errorText(error))}`)
     }
+    if (pull.exitCode === 0) return { status: "pulled" }
+    if (pull.exitCode === -1 && pull.stderr === "timed out") return failed("git pull timed out after 30s")
+    return failed(`git pull failed: ${firstLine(pull.stderr || pull.stdout)}`)
   }
 
   /** Explicit removal: move the session home FIRST (its directory is about to vanish),
@@ -490,12 +510,8 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     await deps
       .storageRemove(recordKey(deps.directory))
       .catch((error) => deps.logWarning("OpenSpec worktrunk record removal failed", error))
-    // D5: the home checkout refresh runs detached — the removal result and its toast
-    // stay instant, and the job's failures log and degrade (D9).
-    void refreshUpstream(sessionID, home).catch((error) =>
-      deps.logWarning("OpenSpec worktrunk upstream refresh failed", error)
-    )
-    return { ok: true, message: `Removed worktree ${folderName(record.directory)}${branchNote}` }
+    const pull = await refreshUpstream(sessionID, home)
+    return { ok: true, message: `Removed worktree ${folderName(record.directory)}${branchNote}`, pull }
   }
 
   return {

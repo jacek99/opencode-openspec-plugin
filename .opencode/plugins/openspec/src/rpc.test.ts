@@ -67,4 +67,12 @@ describe("rpc removeWorktrunk schemas", () => {
     expect(await removal.validate({ ok: "yes", message: 1 })).toHaveProperty("issues")
     expect(await removal.validate({})).toHaveProperty("issues")
   })
+  test("every pull status passes; unknown statuses and non-string errors are rejected", async () => {
+    for (const status of ["pulled", "skipped", "failed"] as const) {
+      const result = { ok: true, message: "removed", pull: { status, error: "detail" } }
+      expect(await removal.validate(result)).toEqual({ value: result })
+    }
+    expect(await removal.validate({ ok: true, message: "removed", pull: { status: "running" } })).toHaveProperty("issues")
+    expect(await removal.validate({ ok: true, message: "removed", pull: { status: "failed", error: 1 } })).toHaveProperty("issues")
+  })
 })

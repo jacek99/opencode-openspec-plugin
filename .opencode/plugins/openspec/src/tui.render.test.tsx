@@ -3,7 +3,7 @@ import { testRender } from "@opentui/solid"
 import type { LocationRef } from "@opencode/client"
 import { createTextAttributes, RGBA } from "@opentui/core"
 import { createSignal, Show, type JSX } from "solid-js"
-import TuiPlugin, { FooterContent, PanelContent, createSnapshotStore } from "./tui.tsx"
+import TuiPlugin, { FooterContent, PanelContent, createSnapshotStore, type RemovalActivity } from "./tui.tsx"
 
 type Context = Parameters<typeof TuiPlugin.setup>[0]
 import type { ProposalView, Snapshot } from "./state.ts"
@@ -39,8 +39,8 @@ afterEach(async () => {
   for (const dispose of disposers.splice(0)) await dispose()
 })
 
-async function renderPanel(snapshot: Snapshot, collapsed = false, width = 64, height = 12) {
-  const t = await testRender(() => PanelContent(snapshot, collapsed, theme, () => {}), { width, height })
+async function renderPanel(snapshot: Snapshot, collapsed = false, width = 64, height = 12, activity?: RemovalActivity, frame = 0) {
+  const t = await testRender(() => PanelContent(snapshot, collapsed, theme, () => {}, undefined, undefined, activity, frame), { width, height })
   disposers.push(() => t.dispose())
   await t.renderOnce()
   return t
@@ -321,6 +321,84 @@ describe("worktrunk removal label", () => {
     const t = await renderPanel(gated({ kind: "cli-unavailable" }))
     expect(t.captureCharFrame()).not.toContain(LABEL)
     expect(t.captureCharFrame()).toContain(ERROR_ROW)
+  })
+})
+
+describe("worktrunk removal activity", () => {
+  const span = (t: Awaited<ReturnType<typeof renderPanel>>, text: string) =>
+    t.captureSpans().lines.flatMap((line) => line.spans).find((part) => part.text.includes(text))
+
+  test("in-flight renders explicit braille frames in the base color", async () => {
+    const first = await renderPanel(ok([]), false, 64, 12, { phase: "in-flight" }, 0)
+    expect(first.captureCharFrame()).toContain("⠋ Removing worktree & pulling upstream...")
+    expect(span(first, "Removing worktree")?.fg?.equals(RGBA.fromHex(theme.text.base))).toBe(true)
+    const later = await renderPanel(ok([]), false, 64, 12, { phase: "in-flight" }, 3)
+    expect(later.captureCharFrame()).toContain("⠸ Removing worktree & pulling upstream...")
+  })
+
+  test("closing renders the cycling dot window in the base color", async () => {
+    const first = await renderPanel(ok([]), false, 64, 12, { phase: "closing" }, 0)
+    expect(first.captureCharFrame()).toContain("Closing session.")
+    expect(span(first, "Closing session")?.fg?.equals(RGBA.fromHex(theme.text.base))).toBe(true)
+    const last = await renderPanel(ok([]), false, 64, 12, { phase: "closing" }, 3)
+    expect(last.captureCharFrame()).toContain("Closing session....")
+  })
+
+  test("failed pull renders its exact error in the error color", async () => {
+    const error = "git pull failed: non-fast-forward"
+    const t = await renderPanel(ok([]), false, 64, 12, { phase: "failed", error }, 0)
+    expect(t.captureCharFrame()).toContain(error)
+    expect(span(t, error)?.fg?.equals(RGBA.fromHex(theme.text.feedback.error.base))).toBe(true)
+  })
+
+  test("no activity renders none of the removal rows", async () => {
+    const t = await renderPanel(ok([]))
+    const frame = t.captureCharFrame()
+    expect(frame).not.toContain("Removing worktree")
+    expect(frame).not.toContain("Closing session")
+    expect(frame).not.toContain("git pull failed")
+  })
+
+  test("plugin-level activity survives a sidebar slot re-mount", async () => {
+    let finish!: (result: { ok: boolean; message: string }) => void
+    const pending = new Promise<{ ok: boolean; message: string }>((resolve) => { finish = resolve })
+    const snapshot = { ...ok([]), worktrunk: "tier-2", worktrunkRemove: true }
+    const slotClaims: Array<{ append: string; render: (input?: { sessionID?: string }) => JSX.Element }> = []
+    const context = {
+      client: {
+        rpc: () => ({
+          get: () => Promise.resolve(snapshot),
+          removeWorktrunk: () => pending,
+          events: { on: () => () => {} },
+        }),
+      },
+      data: { session: { status: () => "idle" } },
+      location: undefined,
+      ui: {
+        slot: (claim: { append: string; render: (input?: { sessionID?: string }) => JSX.Element }) => {
+          slotClaims.push(claim)
+          return () => {}
+        },
+        toast: { show: () => {} },
+        tabs: { close: () => true },
+        router: { navigate: () => {} },
+      },
+      keymap: { layer: () => {} },
+      theme,
+    } as unknown as Context
+    const cleanup = await TuiPlugin.setup(context)
+    const first = await testRender(() => slotClaims[0]!.render({ sessionID: "ses-removal" }), { width: 64, height: 8 })
+    await first.waitForFrame((frame) => frame.includes("Remove worktrunk git worktree"))
+    await first.mockMouse.click(2, 1)
+    await first.waitForFrame((frame) => frame.includes("Removing worktree & pulling upstream..."))
+    await first.dispose()
+
+    const second = await testRender(() => slotClaims[0]!.render({ sessionID: "ses-removal" }), { width: 64, height: 8 })
+    disposers.push(() => second.dispose())
+    await second.waitForFrame((frame) => frame.includes("Removing worktree & pulling upstream..."))
+    finish({ ok: false, message: "refused" })
+    await second.waitForFrame((frame) => !frame.includes("Removing worktree & pulling upstream..."))
+    await cleanup?.()
   })
 })
 
@@ -689,10 +767,13 @@ describe("worktrunk removal wiring", () => {
     disposers.push(() => t.dispose())
     await t.waitForFrame((frame) => frame.includes("Remove worktrunk git worktree"))
     await t.mockMouse.click(2, 1)
-    await t.renderOnce()
+    await t.waitForFrame((frame) => frame.includes("Closing session"))
 
     expect(removalInputs).toEqual([{ sessionID: "ses-remove" }])
     expect(toastCalls).toEqual([{ message: "Removed worktree repo.x", duration: 5000 }])
+    expect(closeCalls).toEqual([])
+    expect(navigateCalls).toEqual([])
+    await new Promise((resolve) => setTimeout(resolve, 1050))
     expect(closeCalls).toEqual(["ses-remove"])
     expect(navigateCalls).toEqual([{ type: "home" }])
   })

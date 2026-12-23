@@ -612,16 +612,16 @@ const gitFake = (stdout = CLEAN_PUSHED, exitCode = 0) => {
   return { calls, exec }
 }
 
-/** A gitStatus fake for the detached refresh job: it answers the home status header,
+/** A gitStatus fake for the awaited refresh: it answers the home status header,
  * origin's HEAD ref, and the pull — recording every call. */
 const jobGit = (
   status: { stdout: string; exitCode: number } = { stdout: "## develop...origin/develop\n", exitCode: 0 },
   headRef: { stdout: string; exitCode: number } = { stdout: "origin/develop\n", exitCode: 0 },
   pull: { stdout: string; stderr?: string; exitCode: number } = { stdout: "Already up to date.\n", exitCode: 0 },
 ) => {
-  const calls: { args: string[]; cwd?: string }[] = []
+  const calls: { args: string[]; cwd?: string; timeoutMs?: number }[] = []
   const exec: Exec = (args, options) => {
-    calls.push({ args, cwd: options?.cwd })
+    calls.push({ args, cwd: options?.cwd, timeoutMs: options?.timeoutMs })
     if (args[0] === "symbolic-ref") return Promise.resolve(headRef)
     if (args[0] === "pull") return Promise.resolve(pull)
     return Promise.resolve(status)
@@ -841,7 +841,7 @@ describe("remove", () => {
     })
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
-    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x; branch deleted" })
+    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x; branch deleted", pull: { status: "skipped" } })
     expect(order).toEqual([`move:${CANONICAL}`, "wt", "refresh", `clear:worktrunk:record:${WT_DIR}`])
     expect(spawns).toEqual([{ args: ["remove", WT_BRANCH, "-y", "--format", "json"], cwd: CANONICAL }])
   })
@@ -864,7 +864,7 @@ describe("remove", () => {
     })
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
-    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x" })
+    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x", pull: { status: "skipped" } })
     expect(order).toEqual(["move", `host:${WT_DIR}:false`, `clear:worktrunk:record:${WT_DIR}`])
     expect(harness.spawns).toHaveLength(0)
   })
@@ -944,8 +944,7 @@ describe("remove", () => {
     const harness = worktreeHarness({ gitStatus: git.exec }, "/home/jacek/src/repo-main")
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
-    expect(result.ok).toBe(true)
-    await Bun.sleep(0)
+    expect(result.pull).toEqual({ status: "pulled" })
     expect(harness.synthetics).toEqual([
       {
         sessionID: "ses_1",
@@ -953,29 +952,35 @@ describe("remove", () => {
         description: "Executing git pull to refresh upstream changes...",
       },
     ])
-    expect(git.calls).toContainEqual({ args: ["pull", "--no-rebase", "--ff-only"], cwd: CANONICAL })
+    expect(git.calls).toContainEqual({ args: ["pull", "--no-rebase", "--ff-only"], cwd: CANONICAL, timeoutMs: 30000 })
   })
-  test("the refresh runs detached: the removal resolves before any notice or pull", async () => {
+  test("the removal waits for the pull before resolving", async () => {
     const git = jobGit()
-    const harness = worktreeHarness({ gitStatus: git.exec })
-    const service = createWorktrunkTrigger(harness.deps)
-    const result = await service.remove("ses_1")
-    expect(result.ok).toBe(true)
-    expect(harness.synthetics).toHaveLength(0)
-    expect(git.calls.filter((call) => call.args[0] === "pull")).toHaveLength(0)
+    let finishPull: (value: { stdout: string; exitCode: number }) => void = () => {}
+    const pendingPull = new Promise<{ stdout: string; exitCode: number }>((resolve) => {
+      finishPull = resolve
+    })
+    const exec: Exec = (args, options) => (args[0] === "pull" ? pendingPull : git.exec(args, options))
+    const service = createWorktrunkTrigger(worktreeHarness({ gitStatus: exec }).deps)
+    let settled = false
+    const removal = service.remove("ses_1").then((result) => {
+      settled = true
+      return result
+    })
     await Bun.sleep(0)
-    expect(harness.synthetics).toHaveLength(1)
-    expect(git.calls.filter((call) => call.args[0] === "pull")).toHaveLength(1)
+    expect(settled).toBe(false)
+    finishPull({ stdout: "Already up to date.\n", exitCode: 0 })
+    expect((await removal).pull).toEqual({ status: "pulled" })
   })
-  test("a home checkout on any other branch skips silently", async () => {
+  test("a home checkout on any other branch logs and skips", async () => {
     const git = jobGit({ stdout: "## feature/x...origin/feature/x\n", exitCode: 0 })
     const harness = worktreeHarness({ gitStatus: git.exec })
     const service = createWorktrunkTrigger(harness.deps)
-    expect((await service.remove("ses_1")).ok).toBe(true)
-    await Bun.sleep(0)
+    const result = await service.remove("ses_1")
+    expect(result.pull).toEqual({ status: "skipped" })
     expect(harness.synthetics).toHaveLength(0)
     expect(git.calls.filter((call) => call.args[0] === "pull")).toHaveLength(0)
-    expect(harness.warns).toHaveLength(0)
+    expect(harness.warns).toEqual([["OpenSpec worktrunk upstream refresh skipped", expect.any(Error)]])
   })
   test("an undetectable default branch logs and never pulls", async () => {
     const cases = [
@@ -987,9 +992,21 @@ describe("remove", () => {
     for (const git of cases) {
       const harness = worktreeHarness({ gitStatus: git.exec })
       const service = createWorktrunkTrigger(harness.deps)
-      expect((await service.remove("ses_1")).ok).toBe(true)
-      await Bun.sleep(0)
+      expect((await service.remove("ses_1")).pull).toEqual({ status: "skipped" })
       expect(harness.synthetics).toHaveLength(0)
+      expect(git.calls.filter((call) => call.args[0] === "pull")).toHaveLength(0)
+      expect(harness.warns.map(([message]) => message)).toContain("OpenSpec worktrunk upstream refresh failed")
+    }
+  })
+  test("thrown gate checks log, skip, and never reject a successful removal", async () => {
+    for (const failingCall of ["status", "symbolic-ref"]) {
+      const git = jobGit()
+      const exec: Exec = (args, options) =>
+        args[0] === failingCall ? Promise.reject(new Error(`${failingCall} failed`)) : git.exec(args, options)
+      const harness = worktreeHarness({ gitStatus: exec })
+      const result = await createWorktrunkTrigger(harness.deps).remove("ses_1")
+      expect(result.ok).toBe(true)
+      expect(result.pull).toEqual({ status: "skipped" })
       expect(git.calls.filter((call) => call.args[0] === "pull")).toHaveLength(0)
       expect(harness.warns.map(([message]) => message)).toContain("OpenSpec worktrunk upstream refresh failed")
     }
@@ -1002,12 +1019,39 @@ describe("remove", () => {
     })
     const harness = worktreeHarness({ gitStatus: git.exec })
     const service = createWorktrunkTrigger(harness.deps)
-    expect((await service.remove("ses_1")).ok).toBe(true)
-    await Bun.sleep(0)
+    const result = await service.remove("ses_1")
+    expect(result.pull).toEqual({
+      status: "failed",
+      error: "git pull failed: fatal: Not possible to fast-forward, aborting.",
+    })
     expect(harness.synthetics).toHaveLength(2)
     expect(harness.synthetics[1]).toEqual({
       sessionID: "ses_1",
       text: "git pull failed: fatal: Not possible to fast-forward, aborting.",
+      description: "git pull failed",
+    })
+  })
+  test("a timed-out pull returns and announces the exact timeout error", async () => {
+    const git = jobGit(undefined, undefined, { stdout: "", stderr: "timed out", exitCode: -1 })
+    const harness = worktreeHarness({ gitStatus: git.exec })
+    const result = await createWorktrunkTrigger(harness.deps).remove("ses_1")
+    expect(result.pull).toEqual({ status: "failed", error: "git pull timed out after 30s" })
+    expect(harness.synthetics[1]).toEqual({
+      sessionID: "ses_1",
+      text: "git pull timed out after 30s",
+      description: "git pull failed",
+    })
+  })
+  test("a thrown pull execution returns and announces a failed outcome", async () => {
+    const git = jobGit()
+    const exec: Exec = (args, options) =>
+      args[0] === "pull" ? Promise.reject(new Error("spawn git ENOENT")) : git.exec(args, options)
+    const harness = worktreeHarness({ gitStatus: exec })
+    const result = await createWorktrunkTrigger(harness.deps).remove("ses_1")
+    expect(result.pull).toEqual({ status: "failed", error: "git pull failed: spawn git ENOENT" })
+    expect(harness.synthetics[1]).toEqual({
+      sessionID: "ses_1",
+      text: "git pull failed: spawn git ENOENT",
       description: "git pull failed",
     })
   })
