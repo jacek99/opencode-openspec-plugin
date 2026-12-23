@@ -76,6 +76,30 @@ The success-colored `Ready to apply`, `Ready to verify`, and `Ready to archive` 
 
 A click made while a turn is already running is queued.
 
+### Worktrunk integration
+
+With the worktrunk integration active, `openspec new change` moves the session into a per-change git worktree — announced by a toast, marked in the sidebar title, and closed out by a safe-removal gate:
+
+<img src="docs/images/21-wt-proposing.png" width="367" alt="Proposing mark before the proposal name enters session context">
+
+*21 — The Proposing... mark before the proposal name enters session context.*
+
+<img src="docs/images/22-wt-worktree-created.png" width="367" alt="Creating worktree toast announcing the new worktree">
+
+*22 — A toast announces the new worktree (~3s).*
+
+<img src="docs/images/23-wt-worktree-proposing.png" width="367" alt="(worktrunk detected) title marker with the Proposing row">
+
+*23 — The (worktrunk detected) title marker beside the Proposing... row in the worktree.*
+
+<img src="docs/images/24-wt-commit-and-push.png" width="367" alt="commit &amp; push / before worktree removal hint">
+
+*24 — Removal blocked: commit & push / before worktree removal while the branch is dirty or unpushed.*
+
+<img src="docs/images/25-wt-remove-worktree.png" width="367" alt="Remove worktrunk git worktree label">
+
+*25 — Gate open: the clickable Remove worktrunk git worktree label once the change has left the active list and the worktree is clean and fully pushed.*
+
 
 ## Development environment
 

@@ -253,6 +253,14 @@ img { display: block; max-width: 100%; }
   padding-top: var(--xs);
 }
 
+/* screenshots page: lifecycle left, worktrunk right */
+.screenshot-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--xxl);
+  align-items: start;
+}
+
 /* footer: near-black closing band */
 .footer {
   background: var(--surface-dark);
@@ -276,6 +284,7 @@ img { display: block; max-width: 100%; }
 @media (max-width: 900px) {
   .container { padding: 0 var(--lg); }
   .feature-row { grid-template-columns: 1fr; gap: var(--xs); }
+  .screenshot-cols { grid-template-columns: 1fr; }
   .statement { font-size: 28px; line-height: 36px; }
   .section-intro { font-size: 18px; line-height: 27px; }
 }

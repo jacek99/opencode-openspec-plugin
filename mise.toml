@@ -2,5 +2,11 @@
 bun = "1.4.5"
 
 [tasks.open-site]
-description = "Open the site's index.html directly from the file system (no server, no port)"
-run = "xdg-open site/index.html"
+description = "Assemble the deployable site (site/ pages + docs/images), then open it from the file system (no server, no port)"
+run = """
+rm -rf /tmp/opencode/dist
+mkdir -p /tmp/opencode/dist
+cp -r site/* /tmp/opencode/dist/
+cp -r docs/images /tmp/opencode/dist/images
+xdg-open /tmp/opencode/dist/index.html
+"""
