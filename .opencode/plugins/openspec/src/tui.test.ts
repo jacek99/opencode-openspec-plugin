@@ -158,6 +158,84 @@ describe("createSnapshotStore", () => {
     expect(store.snapshot()).toEqual(moved)
   })
 
+  test("refresh() re-fetches the current location after a move back home cleared no event", async () => {
+    const rpc = fakeRpc()
+    let current = { directory: "/tmp/opencode/project.feature-x" as LocationRef["directory"] }
+    const store = createSnapshotStore(rpc, { getLocation: () => current })
+    // The worktree's snapshot legitimately opened the gate; its event superseded the initial get.
+    const worktreeSnapshot = { ...okSnapshot("feature-x"), worktrunkRemove: true as const }
+    rpc.emit(worktreeSnapshot, current)
+    expect(store.snapshot()).toEqual(worktreeSnapshot)
+    // Session moved home: the post-removal event comes from the OLD location's instance
+    // (rejected below), and the stable home snapshot emits nothing — only a fresh get
+    // can clear the label.
+    current = ownLocation
+    rpc.emit({ ...okSnapshot("worktree-gone"), worktrunkRemove: true as const }, { directory: "/tmp/opencode/project.feature-x" as LocationRef["directory"] })
+    expect(store.snapshot()).toEqual(worktreeSnapshot)
+    store.refresh()
+    rpc.resolveGet(okSnapshot("home"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("home"))
+  })
+
+  test("a get dispatched before a refresh cannot apply its result afterwards", async () => {
+    const resolvers: Array<(value: unknown) => void> = []
+    let current: LocationRef | undefined = ownLocation
+    const store = createSnapshotStore(
+      {
+        get: () => new Promise<unknown>((resolve) => resolvers.push(resolve)),
+        events: { on: () => () => {} },
+      },
+      { getLocation: () => current },
+    )
+    // Move first: with an applicable same-directory get in flight, refresh() skips.
+    current = { directory: "/tmp/opencode/project.feature-x" as LocationRef["directory"] }
+    store.refresh()
+    expect(resolvers.length).toBe(2)
+    resolvers[0]!(okSnapshot("stale"))
+    resolvers[1]!(okSnapshot("fresh"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("fresh"))
+  })
+
+  test("refresh() while a same-directory get is in flight dispatches no duplicate get", async () => {
+    const resolvers: Array<(value: unknown) => void> = []
+    const store = createSnapshotStore(
+      {
+        get: () => new Promise<unknown>((resolve) => resolvers.push(resolve)),
+        events: { on: () => () => {} },
+      },
+      { getLocation: () => ownLocation },
+    )
+    // First sidebar mount: the setup get is already on its way and will apply.
+    store.refresh()
+    expect(resolvers.length).toBe(1)
+    resolvers[0]!(okSnapshot("home"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("home"))
+    // Once it settled, the next re-mount fetches again.
+    store.refresh()
+    expect(resolvers.length).toBe(2)
+  })
+
+  test("refresh() after unsubscribe dispatches no further get", () => {
+    let getCalls = 0
+    const store = createSnapshotStore(
+      {
+        get: () => {
+          getCalls++
+          return Promise.reject(new Error("rpc.unavailable"))
+        },
+        events: { on: () => () => {} },
+      },
+      { getLocation: () => ownLocation },
+    )
+    store.unsubscribe()
+    const afterUnsubscribe = getCalls
+    store.refresh()
+    expect(getCalls).toBe(afterUnsubscribe)
+  })
+
   test("without a competing update, the get() result initializes the signal", async () => {
     const rpc = fakeRpc()
     const store = createSnapshotStore(rpc)
