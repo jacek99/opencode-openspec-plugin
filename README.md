@@ -76,9 +76,9 @@ The success-colored `Ready to apply`, `Ready to verify`, and `Ready to archive` 
 
 A click made while a turn is already running is queued.
 
-### Worktrunk integration
+### [Worktrunk](https://worktrunk.dev/) integration
 
-With the worktrunk integration active, `openspec new change` moves the session into a per-change git worktree — announced by a toast, marked in the sidebar title, and closed out by a safe-removal gate:
+With the [worktrunk](https://worktrunk.dev/) integration active, `openspec new change` moves the session into a per-change git worktree — announced by a toast, marked in the sidebar title, and closed out by a safe-removal gate:
 
 <img src="docs/images/21-wt-proposing.png" width="367" alt="Proposing mark before the proposal name enters session context">
 
