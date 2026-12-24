@@ -163,14 +163,14 @@ describe("createSnapshotStore", () => {
     let current = { directory: "/tmp/opencode/project.feature-x" as LocationRef["directory"] }
     const store = createSnapshotStore(rpc, { getLocation: () => current })
     // The worktree's snapshot legitimately opened the gate; its event superseded the initial get.
-    const worktreeSnapshot = { ...okSnapshot("feature-x"), worktrunkRemove: true as const }
+    const worktreeSnapshot = { ...okSnapshot("feature-x"), worktrunk: "tier-2" as const, worktrunkRemove: true as const }
     rpc.emit(worktreeSnapshot, current)
     expect(store.snapshot()).toEqual(worktreeSnapshot)
     // Session moved home: the post-removal event comes from the OLD location's instance
     // (rejected below), and the stable home snapshot emits nothing — only a fresh get
     // can clear the label.
     current = ownLocation
-    rpc.emit({ ...okSnapshot("worktree-gone"), worktrunkRemove: true as const }, { directory: "/tmp/opencode/project.feature-x" as LocationRef["directory"] })
+    rpc.emit({ ...okSnapshot("worktree-gone"), worktrunk: "tier-2" as const, worktrunkRemove: true as const }, { directory: "/tmp/opencode/project.feature-x" as LocationRef["directory"] })
     expect(store.snapshot()).toEqual(worktreeSnapshot)
     store.refresh()
     rpc.resolveGet(okSnapshot("home"))

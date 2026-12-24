@@ -252,6 +252,16 @@ describe("isSnapshot", () => {
     expect(isSnapshot({ kind: "ok", proposals: [], worktrunkBlocked: "yes" })).toBe(false)
   })
 
+  test("rejects integration flags and tiers without detection on every snapshot variant", () => {
+    const bases: object[] = [{ kind: "ok", proposals: [] }, { kind: "no-root" }, { kind: "cli-unavailable" }]
+    for (const base of bases) {
+      expect(isSnapshot({ ...base, worktrunk: "tier-3" })).toBe(false)
+      expect(isSnapshot({ ...base, worktrunkRemove: true })).toBe(false)
+      expect(isSnapshot({ ...base, worktrunkBlocked: true })).toBe(false)
+      expect(isSnapshot({ ...base, worktrunkRemove: false })).toBe(false)
+    }
+  })
+
   test("rejects malformed kinds, proposals, and activity values", () => {
     expect(isSnapshot(null)).toBe(false)
     expect(isSnapshot({ kind: "ok" })).toBe(false)
