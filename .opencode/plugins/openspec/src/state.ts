@@ -49,17 +49,18 @@ export type Snapshot =
  * Item-level fields are not re-validated — the server is the producer; this guards transport. */
 export function isSnapshot(value: unknown): value is Snapshot {
   if (typeof value !== "object" || value === null) return false
-  const kind = (value as { kind?: unknown }).kind
-  if (kind === "no-root" || kind === "cli-unavailable") return true
-  if (kind !== "ok" || !Array.isArray((value as { proposals?: unknown }).proposals)) return false
-  const activity = (value as { activity?: unknown }).activity
-  if (activity !== undefined && activity !== "exploring" && activity !== "proposing") return false
   const worktrunk = (value as { worktrunk?: unknown }).worktrunk
+  if (worktrunk !== undefined && worktrunk !== "tier-1" && worktrunk !== "tier-2") return false
   const worktrunkRemove = (value as { worktrunkRemove?: unknown }).worktrunkRemove
   if (worktrunkRemove !== undefined && worktrunkRemove !== true) return false
   const worktrunkBlocked = (value as { worktrunkBlocked?: unknown }).worktrunkBlocked
   if (worktrunkBlocked !== undefined && worktrunkBlocked !== true) return false
-  return worktrunk === undefined || worktrunk === "tier-1" || worktrunk === "tier-2"
+  if (worktrunk === undefined && (worktrunkRemove === true || worktrunkBlocked === true)) return false
+  const kind = (value as { kind?: unknown }).kind
+  if (kind === "no-root" || kind === "cli-unavailable") return true
+  if (kind !== "ok" || !Array.isArray((value as { proposals?: unknown }).proposals)) return false
+  const activity = (value as { activity?: unknown }).activity
+  return activity === undefined || activity === "exploring" || activity === "proposing"
 }
 
 // All four planning documents gate the authoring rungs; a change without them drafts.

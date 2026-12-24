@@ -252,8 +252,24 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
   const toggleKey = `worktrunk:${deps.directory}`
   let seeded: Promise<void> | undefined
 
+  const wtDetected = (): boolean => {
+    try {
+      return deps.wtOnPath()
+    } catch (error) {
+      deps.logWarning("OpenSpec worktrunk detection failed", error)
+      return false
+    }
+  }
+
   const reclassify = async (): Promise<Tier> => {
     if (degraded) return "tier-3"
+    // Detection is cheap and never cached: a missing CLI disables every entry point now.
+    if (!wtDetected()) {
+      tier = "tier-3"
+      entries = []
+      classifiedAt = 0
+      return tier
+    }
     const now = Date.now()
     if (now - classifiedAt < (deps.reclassifyMs ?? 5000)) return tier
     try {
@@ -261,7 +277,7 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
       tier = classify({
         worktreeStrategies: entries.map((entry) => entry.strategy),
         pluginIds: await deps.pluginIds(),
-        wtOnPath: deps.wtOnPath(),
+        wtOnPath: true,
       })
       classifiedAt = now
     } catch (error) {
@@ -324,7 +340,6 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
    * is clean and pushed and `worktrunkBlocked` otherwise. A record whose worktree
    * directory no longer exists is stale and gets cleared. */
   const stamp = async <T extends object>(snapshot: T): Promise<T> => {
-    await seed()
     const current = await reclassify()
     const { worktrunk: _drop, worktrunkRemove: _dropRemove, worktrunkBlocked: _dropBlocked, ...rest } = snapshot as T & {
       worktrunk?: unknown
@@ -332,7 +347,9 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
       worktrunkBlocked?: unknown
     }
     const base = rest as T
-    if (degraded || !enabled || current === "tier-3") return base
+    if (degraded || current === "tier-3") return base
+    await seed()
+    if (!enabled) return base
     let gate: { worktrunkRemove?: true; worktrunkBlocked?: true } = {}
     const record = await readRecord()
     if (record !== undefined) {
@@ -355,6 +372,7 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
   /** Flip the persisted toggle and report the new state; a failed save logs and keeps
    * running on the in-memory value (D8). */
   const toggle = async (): Promise<boolean> => {
+    if (degraded || !wtDetected()) return false
     enabled = !enabled
     try {
       await deps.storageSet(toggleKey, JSON.stringify({ enabled }))
@@ -367,11 +385,12 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
   /** Eager setup: read the persisted toggle and classify once so the row can appear
    * before any trigger (D2). */
   const prime = async (): Promise<void> => {
+    if (await reclassify() === "tier-3") return
     await seed()
-    await reclassify()
   }
 
   const start = async (sessionID: string, changeName: string): Promise<void> => {
+    if (!wtDetected()) return
     await seed()
     if (!enabled) return
     const current = await reclassify()
@@ -472,12 +491,17 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     return failed(`git pull failed: ${firstLine(pull.stderr || pull.stdout)}`)
   }
 
-  /** Explicit removal: move the session home FIRST (its directory is about to vanish),
-   * then remove the worktree through the creating tier's route. Any refusal keeps the
+  /** Explicit removal: detection comes before any record or session effect. Then move the
+   * session home FIRST (its directory is about to vanish) and remove through the creating
+   * tier's route. Any refusal keeps the
    * worktree and the record so the label stays for a retry; only a confirmed removal
    * clears them. Home falls back to the canonical checkout when the recorded home is
    * gone. */
   const remove = async (sessionID: string): Promise<RemovalResult> => {
+    const current = await reclassify()
+    if (current === "tier-3") {
+      return { ok: false, message: "Worktrunk integration is inactive; worktree kept" }
+    }
     const record = await readRecord()
     if (record === undefined) return { ok: false, message: "No worktrunk worktree recorded for this directory" }
     const home = deps.directoryExists(record.homeDirectory) ? record.homeDirectory : deps.projectCanonical
@@ -488,10 +512,9 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     }
     let branchNote = ""
     try {
-      const current = await reclassify()
       if (current === "tier-1") {
         await deps.worktreeRemove({ directory: record.directory, force: false })
-      } else if (current === "tier-2") {
+      } else {
         const out = await deps.wtExec(["remove", record.branch, "-y", "--format", "json"], { cwd: home })
         if (out.exitCode !== 0) {
           return { ok: false, message: `wt remove refused: ${firstLine(out.stderr || out.stdout)} — worktree kept` }
@@ -499,8 +522,6 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
         await deps.worktreeRefresh({ projectID: deps.projectID })
         // wt retains an unmerged branch (verified against wt 0.82.0); tell the user.
         branchNote = out.stdout.includes("retained_unmerged") ? "; branch kept (unmerged commits)" : "; branch deleted"
-      } else {
-        return { ok: false, message: "Worktrunk integration is inactive; worktree kept — remove it manually with wt remove" }
       }
     } catch (error) {
       return { ok: false, message: `Worktree removal failed: ${errorText(error)} — worktree kept` }

@@ -602,6 +602,78 @@ const worktreeHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}, homeDire
   })
 const gateFields = (snapshot: object) => snapshot as { worktrunk?: string; worktrunkRemove?: boolean; worktrunkBlocked?: boolean }
 
+describe("no wt fallback", () => {
+  test("every service entry point is inert and performs no integration I/O", async () => {
+    const reads: string[] = []
+    const calls: string[] = []
+    const harness = worktreeHarness({
+      wtOnPath: () => false,
+      worktreeList: () => {
+        calls.push("worktree list")
+        return Promise.resolve([])
+      },
+      pluginIds: () => {
+        calls.push("plugin list")
+        return Promise.resolve([])
+      },
+      storageGet: (key) => {
+        reads.push(key)
+        return Promise.resolve(key === `worktrunk:record:${WT_DIR}` ? recordJson() : undefined)
+      },
+      sessionDirectory: () => {
+        calls.push("session lookup")
+        return Promise.resolve(CANONICAL)
+      },
+      sessionPromptTexts: () => {
+        calls.push("prompt lookup")
+        return Promise.resolve([])
+      },
+      directoryExists: () => {
+        calls.push("directory check")
+        return true
+      },
+      gitStatus: () => {
+        calls.push("git")
+        return Promise.resolve({ stdout: CLEAN_PUSHED, exitCode: 0 })
+      },
+    })
+    const service = createWorktrunkTrigger(harness.deps)
+
+    await service.prime()
+    const stale: Snapshot = { kind: "ok", proposals: [], worktrunk: "tier-2", worktrunkRemove: true, worktrunkBlocked: true }
+    expect(await service.stamp(stale)).toEqual({ kind: "ok", proposals: [] })
+    expect(await service.toggle()).toBe(false)
+    service.trigger("ses_1", newChangeCommand)
+    await Bun.sleep(0)
+    expect(await service.remove("ses_1")).toEqual({ ok: false, message: "Worktrunk integration is inactive; worktree kept" })
+
+    expect(reads).toEqual([])
+    expect(calls).toEqual([])
+    expect(harness.spawns).toEqual([])
+    expect(harness.moved).toEqual([])
+    expect(harness.toasts).toEqual([])
+    expect(harness.saved).toEqual([])
+    expect(harness.cleared).toEqual([])
+    expect(harness.removed).toEqual([])
+    expect(harness.synthetics).toEqual([])
+  })
+
+  test("a cached active tier is revoked as soon as wt disappears", async () => {
+    let detected = true
+    const harness = makeTriggerHarness({ wtOnPath: () => detected, reclassifyMs: 60000 })
+    const service = createWorktrunkTrigger(harness.deps)
+    await service.prime()
+    expect(gateFields(await service.stamp({ kind: "ok", proposals: [] })).worktrunk).toBe("tier-2")
+
+    detected = false
+    expect(await service.stamp({ kind: "ok", proposals: [] })).toEqual({ kind: "ok", proposals: [] })
+    service.trigger("ses_1", newChangeCommand)
+    await Bun.sleep(0)
+    expect(harness.spawns).toEqual([])
+    expect(harness.moved).toEqual([])
+  })
+})
+
 /** A gitStatus fake that records every call; it answers one fixed output. */
 const gitFake = (stdout = CLEAN_PUSHED, exitCode = 0) => {
   const calls: { args: string[]; cwd?: string }[] = []
@@ -922,13 +994,17 @@ describe("remove", () => {
     expect(result.message).toContain("ENOENT")
     expect(harness.cleared).toHaveLength(0)
   })
-  test("an inactive integration refuses removal", async () => {
+  test("an inactive integration refuses removal before reading or moving anything", async () => {
     const harness = worktreeHarness({ wtOnPath: () => false })
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
     expect(result.ok).toBe(false)
     expect(result.message).toContain("inactive")
+    expect(harness.moved).toHaveLength(0)
+    expect(harness.spawns).toHaveLength(0)
+    expect(harness.removed).toHaveLength(0)
     expect(harness.cleared).toHaveLength(0)
+    expect(harness.synthetics).toHaveLength(0)
   })
   test("a failed record cleanup still reports the successful removal", async () => {
     const harness = worktreeHarness({

@@ -318,11 +318,11 @@ export function PanelContent(
     <box>
       {title}
       {removalActivityRow(activity, theme, frame)}
-      {snapshot.worktrunkRemove === true && activity === undefined ? (
+      {snapshot.worktrunk !== undefined && snapshot.worktrunkRemove === true && activity === undefined ? (
         // Gated server-side: the change has left the active list. Click moves the session
         // home and removes the worktree; the outcome arrives as a toast via the RPC result.
         <text wrapMode="none" selectable={false} fg={successBase(theme)} onMouseDown={onRemoveWorktrunk}>Remove worktrunk git worktree</text>
-      ) : snapshot.worktrunkBlocked === true ? (
+      ) : snapshot.worktrunk !== undefined && snapshot.worktrunkBlocked === true ? (
         // Archived, but the worktree still has uncommitted or unpushed work: muted and inert.
         // Two short lines: one long line gets cut off in the narrow sidebar.
         <>
@@ -519,6 +519,7 @@ export default Plugin.define({
           title: "OpenSpec: Toggle Worktrunk Integration",
           palette: true,
           run: () => {
+            if (store.snapshot()?.worktrunk === undefined) return
             void context.client.rpc(openspecRpc).toggleWorktrunk({}, { location: context.location })
           },
         },

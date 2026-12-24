@@ -5,6 +5,9 @@ All functionality must include thorough headless tests in the same change: unit 
 ## Fresh worktree: install plugin deps first
 `node_modules/` is gitignored, so a fresh checkout or worktree starts without installed deps and the TUI plugin fails to load with `Cannot find package '@opencode/schema'`. Run `mise exec -- bun install` in `.opencode/plugins/openspec` before any test or typecheck run.
 
+## Worktrunk logic must gate on installed wt
+Never assume the `wt` CLI is installed. Every Worktrunk code path — spawning `wt`, reading or writing worktrunk storage, calling host worktree/session APIs, moving a session, or rendering a Worktrunk control — must first pass the shared detection check in `.opencode/plugins/openspec/src/worktrunk.ts` (`wtDetected()` / `reclassify()`); no ad-hoc detection. No `wt` means tier 3: plain OpenSpec behavior with no integration I/O. Ship a headless test with `wtOnPath: () => false` for every new gated path.
+
 ## Rebuild the code-review-graph index at OpenSpec boundaries
 
 Run `code-review-graph build` (full index rebuild):

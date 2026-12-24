@@ -312,6 +312,11 @@ describe("worktrunk removal label", () => {
     expect(t.captureCharFrame()).not.toContain(LABEL)
   })
 
+  test("absent without a detected tier, even with a stale gate flag", async () => {
+    const t = await renderPanel({ ...ok([view({ name: "add-ci" })]), worktrunkRemove: true })
+    expect(t.captureCharFrame()).not.toContain(LABEL)
+  })
+
   test("absent while any removal activity row renders", async () => {
 const cases: [RemovalActivity, string][] = [
 [{ phase: "in-flight" }, "Removing worktree & pulling upstream..."],
@@ -455,6 +460,12 @@ describe("worktrunk blocked hint", () => {
       expect(hint?.fg?.equals(RGBA.fromHex(theme.text.muted))).toBe(true)
       expect((hint?.attributes ?? 0) & createTextAttributes({ italic: true })).toBe(createTextAttributes({ italic: true }))
     }
+  })
+
+  test("absent without a detected tier, even with a stale blocked flag", async () => {
+    const t = await renderPanel({ ...current, worktrunkBlocked: true })
+    expect(t.captureCharFrame()).not.toContain(HINT_L1)
+    expect(t.captureCharFrame()).not.toContain(HINT_L2)
   })
 
   test("gives way to the removal label once the gate opens", async () => {
@@ -813,7 +824,7 @@ describe("worktrunk removal wiring", () => {
 })
 
 describe("Plugin setup", () => {
-  test("starts expanded; palette command and title click toggle collapse; cleanup disposes both slots and the store", async () => {
+  test("core controls work without wt; the integration toggle activates only after detection", async () => {
     const slotClaims: Array<{ append: string; render: (input?: { sessionID?: string }) => JSX.Element }> = []
     let layerFactory: (() => {
       mode: string
@@ -822,10 +833,11 @@ describe("Plugin setup", () => {
     let removeSlotCalls = 0
     let unsubCalls = 0
     const toggleCalls: unknown[] = []
+    let snapshot: Snapshot = ok([view({ name: "add-ci", mostCurrent: true })])
     const context = {
       client: {
         rpc: () => ({
-          get: () => Promise.resolve(ok([view({ name: "add-ci", mostCurrent: true })])),
+          get: () => Promise.resolve(snapshot),
           toggleWorktrunk: (input: unknown) => {
             toggleCalls.push(input)
             return Promise.resolve({ enabled: true })
@@ -854,13 +866,14 @@ describe("Plugin setup", () => {
     expect(layer.commands[1].title).toBe("OpenSpec: Toggle Worktrunk Integration")
     expect(layer.commands[1].palette).toBe(true)
     await layer.commands[1].run()
-    expect(toggleCalls).toEqual([{}])
+    expect(toggleCalls).toEqual([])
 
     // One frame carrying both surfaces: the two slots share one store and one collapse
     // signal. (OpenTUI's global timeline engine serves one test renderer at a time, so
     // the second claim can't get its own testRender — and one frame is the stronger assertion.)
     // hostSidebarVisible simulates the host's own sidebar visibility: flipping it unmounts
     // the panel claim exactly like the host's Hide sidebar keybind (Ctrl+X B).
+    snapshot = { ...snapshot, worktrunk: "tier-2" }
     const [hostSidebarVisible, setHostSidebarVisible] = createSignal(true)
     const t = await testRender(() => (
       <box>
@@ -871,7 +884,9 @@ describe("Plugin setup", () => {
     disposers.push(() => t.dispose())
     // Session-only collapse: a fresh setup always starts expanded — footer hidden.
     // "add-ci 2/7" is the footer's contiguous string; the panel's bar renders `▕…▏ 2/7`.
-    await t.waitForFrame((frame) => frame.includes("▼ OpenSpec") && frame.includes("▸ add-ci") && !frame.includes("add-ci 2/7"))
+    await t.waitForFrame((frame) => frame.includes("▼ OpenSpec") && frame.includes("(worktrunk detected)") && frame.includes("▸ add-ci") && !frame.includes("add-ci 2/7"))
+    await layer.commands[1].run()
+    expect(toggleCalls).toEqual([{}])
 
     layer.commands[0].run()
     // One signal, two consumers: both surfaces flip in the same frame.
