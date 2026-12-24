@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import type { LocationRef } from "@opencode/client"
-import { closingLabel, createSnapshotStore, createWorktrunkRemoval, footerParts, progressBar, spinnerChar, stateLabel, truncateName, type RemovalActivity } from "./tui.tsx"
+import TuiPlugin, { closingLabel, createPanelLauncher, createSnapshotStore, createWorktrunkRemoval, footerParts, progressBar, spinnerChar, stateLabel, truncateName, type RemovalActivity } from "./tui.tsx"
 import type { ProposalView, Snapshot } from "./state.ts"
+import type { LauncherPromptInput, ModelCommit, ReadyAction } from "./launcher.ts"
 import type { RemovalResult } from "./worktrunk.ts"
+
+type Context = Parameters<typeof TuiPlugin.setup>[0]
 
 const view = (overrides: Partial<ProposalView>): ProposalView => ({
   name: "add-ci",
@@ -588,5 +591,76 @@ describe("truncateName", () => {
     expect(truncateName("x".repeat(33), 33)).toBe("x".repeat(33))
     expect(truncateName("x".repeat(34), 33)).toBe(`${"x".repeat(32)}…`)
     expect(truncateName("x", 33)).toBe("x")
+  })
+})
+
+const fakeHost = () => {
+  const prompts: LauncherPromptInput[] = []
+  const commits: ModelCommit[] = []
+  const toasts: { message: string; duration?: number }[] = []
+  const context = {
+    client: {
+      session: {
+        prompt: (input: LauncherPromptInput) => {
+          prompts.push(input)
+          return Promise.resolve({})
+        },
+        switchModel: (input: ModelCommit) => {
+          commits.push(input)
+          return Promise.resolve()
+        },
+      },
+    },
+    data: { session: { status: () => "idle" as const } },
+    ui: {
+      model: { current: () => ({ providerID: "anthropic", modelID: "claude-haiku", variant: "fast" }) },
+      toast: { show: (options: { message: string; duration?: number }) => { toasts.push(options) } },
+    },
+  } as unknown as Context
+  return { context, prompts, commits, toasts }
+}
+
+describe("panel launcher wiring", () => {
+  const APPLY: ReadyAction = { verb: "apply", skillId: "openspec-apply-change" }
+
+  test("a click commits the prompt's model, then sends the turn", async () => {
+    const { context, prompts, commits } = fakeHost()
+    const launcher = createPanelLauncher(context, "ses-1")
+    launcher(APPLY, "add-ci")
+    expect(commits).toEqual([
+      { sessionID: "ses-1", model: { id: "claude-haiku", providerID: "anthropic", variant: "fast" } },
+    ])
+    expect(prompts).toEqual([])
+    await Bun.sleep(0)
+    expect(prompts).toEqual([
+      { sessionID: "ses-1", text: "openspec apply add-ci", skills: [{ id: "openspec-apply-change" }] },
+    ])
+  })
+
+  test("a host without the model selection starts no turn and points at /update", async () => {
+    const { context, prompts, commits, toasts } = fakeHost()
+    const stripped = { ...context, ui: { toast: context.ui.toast } } as unknown as Context
+    const launcher = createPanelLauncher(stripped, "ses-1")
+    launcher(APPLY, "add-ci")
+    await Bun.sleep(0)
+    expect(prompts).toEqual([])
+    expect(commits).toEqual([])
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0].message).toContain("/update")
+  })
+
+  test("a host without the model commit starts no turn and points at /update", async () => {
+    const { context, prompts, commits, toasts } = fakeHost()
+    const stripped = {
+      ...context,
+      client: { session: { prompt: context.client.session.prompt } },
+    } as unknown as Context
+    const launcher = createPanelLauncher(stripped, "ses-1")
+    launcher(APPLY, "add-ci")
+    await Bun.sleep(0)
+    expect(prompts).toEqual([])
+    expect(commits).toEqual([])
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0].message).toContain("/update")
   })
 })

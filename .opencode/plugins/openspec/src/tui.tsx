@@ -393,6 +393,29 @@ export function FooterContent(snapshot: Snapshot, collapsed: boolean, theme: Pan
   )
 }
 
+/** The panel's launcher for one session: the prompt's model selection and the session
+ * model commit are wired in from the host, guarded so a host that cannot carry the
+ * selection yields no deps and the click starts no turn. */
+export function createPanelLauncher(context: Plugin.Context, sessionID: string) {
+  return createReadyActionLauncher({
+    sessionID,
+    prompt:
+      typeof context.client.session?.prompt === "function"
+        ? (input) => context.client.session.prompt(input)
+        : undefined,
+    status: (id) => context.data.session.status(id),
+    model:
+      typeof context.ui.model?.current === "function"
+        ? () => context.ui.model.current()
+        : undefined,
+    switchModel:
+      typeof context.client.session?.switchModel === "function"
+        ? (input) => context.client.session.switchModel(input)
+        : undefined,
+    notify: (message) => context.ui.toast?.show({ message, duration: 5000 }),
+  })
+}
+
 export default Plugin.define({
   id: "opencode-openspec",
   setup: (context) => {
@@ -426,14 +449,7 @@ export default Plugin.define({
       // One launcher per claim mount: the dedupe set lives with the mounted panel, the
       // session status is read at click time, and a host without session.prompt (older
       // than the devDep contract) gets an inert panel.
-      const onReadyAction = createReadyActionLauncher({
-        sessionID: props.sessionID,
-        prompt:
-          typeof context.client.session?.prompt === "function"
-            ? (input) => context.client.session.prompt(input)
-            : undefined,
-        status: (sessionID) => context.data.session.status(sessionID),
-      })
+      const onReadyAction = createPanelLauncher(context, props.sessionID)
       const onRemoveWorktrunk = createWorktrunkRemoval({
         sessionID: props.sessionID,
         getActivity: (sessionID) => removalActivities()[sessionID],
