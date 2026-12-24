@@ -608,6 +608,7 @@ describe("ready-label launcher", () => {
 
   test("a wired label click starts the session turn; a busy session queues the next click", async () => {
     const prompts: Array<Record<string, unknown>> = []
+    const commits: Array<Record<string, unknown>> = []
     let sessionStatus: "idle" | "running" = "idle"
     let removeSlotCalls = 0
     const slotClaims: Array<{ append: string; render: (input?: { sessionID?: string }) => JSX.Element }> = []
@@ -622,6 +623,10 @@ describe("ready-label launcher", () => {
             prompts.push(input)
             return Promise.resolve({})
           },
+          switchModel: (input: Record<string, unknown>) => {
+            commits.push(input)
+            return Promise.resolve({})
+          },
         },
       },
       data: { session: { status: () => sessionStatus } },
@@ -631,6 +636,8 @@ describe("ready-label launcher", () => {
           slotClaims.push(claim)
           return () => { removeSlotCalls++ }
         },
+        model: { current: () => ({ providerID: "anthropic", modelID: "claude-haiku" }) },
+        toast: { show: () => {} },
       },
       keymap: { layer: () => {} },
       theme,
@@ -643,6 +650,8 @@ describe("ready-label launcher", () => {
 
     // Idle: the click starts the turn immediately — skill attached, change named, no delivery mode.
     await t.mockMouse.click(3, 2)
+    await Bun.sleep(0) // the model commit is awaited before the prompt goes out
+    expect(commits).toMatchObject([{ sessionID: "ses-e2e", model: { id: "claude-haiku", providerID: "anthropic" } }])
     expect(prompts).toEqual([
       { sessionID: "ses-e2e", text: "openspec apply add-ci", skills: [{ id: "openspec-apply-change" }] },
     ])
@@ -651,6 +660,7 @@ describe("ready-label launcher", () => {
     sessionStatus = "running"
     await t.mockMouse.click(3, 2)
     await t.mockMouse.click(3, 2)
+    await Bun.sleep(0)
     expect(prompts).toHaveLength(2)
     expect(prompts[1]).toMatchObject({ delivery: "queue" })
 

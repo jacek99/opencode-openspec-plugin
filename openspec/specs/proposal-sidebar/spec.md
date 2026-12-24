@@ -195,7 +195,7 @@ The panel SHALL NOT mutate OpenSpec data itself, and the only OpenSpec lifecycle
 - **THEN** the footer item offers no action
 
 ### Requirement: Ready-label click starts the lifecycle action
-When a proposal row's state is `ready-to-apply`, `ready-for-verification`, or `ready-to-archive`, its status label SHALL be clickable, and a click SHALL start a turn in the current session carrying the matching bundled lifecycle skill and text naming that row's change, so the action targets the row the user clicked. Status labels in every other state SHALL NOT start a turn.
+When a proposal row's state is `ready-to-apply`, `ready-for-verification`, or `ready-to-archive`, its status label SHALL be clickable, and a click SHALL start a turn in the current session carrying the matching bundled lifecycle skill and text naming that row's change, so the action targets the clicked row. The turn SHALL run on the model selected in the prompt; a click that cannot carry a selection the prompt made SHALL start no turn. Status labels in every other state SHALL NOT start a turn.
 
 #### Scenario: Click Ready to apply
 - **WHEN** the user clicks the `Ready to apply` label of the proposal `add-ci`
@@ -259,4 +259,36 @@ When a queue request is rejected, the system SHALL stop treating that launch as 
 #### Scenario: A stale rejection preserves a newer queued launch
 - **WHEN** an older queue request for (apply, `add-ci`) rejects after a newer request for that pair has been queued
 - **THEN** the newer launch remains deduplicated and further clicks add nothing while it is still queued
+
+### Requirement: The launched turn runs on the model selected in the prompt
+A click SHALL commit the model currently selected in the prompt to the target session before the turn starts, so the launched turn runs on that model instead of the model of the previous turn. The commit SHALL happen at click time for a queued launch as well. When the prompt has no model selected, the click SHALL start the turn without a commit.
+
+#### Scenario: The selected model is committed before the turn
+- **WHEN** the prompt's selected model is `anthropic/claude-haiku` and the user clicks the `Ready to apply` label of `add-ci`
+- **THEN** the session's model is set to `anthropic/claude-haiku` before the turn starts and the turn runs on it
+
+#### Scenario: A queued launch commits at click time
+- **WHEN** the session is mid-turn and the user clicks the `Ready to apply` label of `add-ci`
+- **THEN** the selected model is committed to the session at click time and the queued turn runs on it
+
+#### Scenario: No selected model launches without a commit
+- **WHEN** the prompt has no model selected and the user clicks the `Ready to apply` label of `add-ci`
+- **THEN** the turn starts and no model is committed
+
+### Requirement: A click that cannot carry the selected model starts no turn
+When the host can start a turn but exposes no prompt model selection or no session model commit, a click SHALL start no turn and SHALL tell the user to update OpenCode (`/update`). When committing the selected model fails, a click SHALL start no turn and SHALL surface the error, and the next click on that label SHALL retry the commit.
+
+#### Scenario: An out-of-date host refuses the launch
+- **WHEN** the host can start a turn but exposes no prompt model selection or no session model commit
+- **AND** the user clicks the `Ready to apply` label of `add-ci`
+- **THEN** no turn starts and the user is told to run `/update`
+
+#### Scenario: A failing commit refuses the launch
+- **WHEN** committing the selected model fails
+- **AND** the user clicks the `Ready to apply` label of `add-ci`
+- **THEN** no turn starts and the error is surfaced to the user
+
+#### Scenario: The next click retries a failed commit
+- **WHEN** a commit failed and the user clicks the `Ready to apply` label of `add-ci` again
+- **THEN** the commit is attempted again
 

@@ -74,7 +74,7 @@ The success-colored `Ready to apply`, `Ready to verify`, and `Ready to archive` 
 - `Ready to verify` → `openspec-verify-change`
 - `Ready to archive` → `openspec-archive-change`
 
-A click made while a turn is already running is queued.
+A click made while a turn is already running is queued. The started turn runs on the model selected in the prompt.
 
 ### [Worktrunk](https://worktrunk.dev/) integration
 
