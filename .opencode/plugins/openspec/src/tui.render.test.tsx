@@ -312,7 +312,21 @@ describe("worktrunk removal label", () => {
     expect(t.captureCharFrame()).not.toContain(LABEL)
   })
 
-  test("absent in the collapsed panel even when gated", async () => {
+  test("absent while any removal activity row renders", async () => {
+const cases: [RemovalActivity, string][] = [
+[{ phase: "in-flight" }, "Removing worktree & pulling upstream..."],
+[{ phase: "closing" }, "Closing session."],
+[{ phase: "failed", error: "git pull failed: non-fast-forward" }, "git pull failed: non-fast-forward"],
+]
+for (const [activity, row] of cases) {
+const t = await renderPanel(gated(ok([])), false, 64, 12, activity)
+const frame = t.captureCharFrame()
+expect(frame).not.toContain(LABEL)
+expect(frame).toContain(row)
+}
+})
+
+test("absent in the collapsed panel even when gated", async () => {
     const t = await renderPanel(gated(ok([view({ name: "add-ci", mostCurrent: true })])), true)
     expect(t.captureCharFrame()).not.toContain(LABEL)
   })
@@ -336,7 +350,14 @@ describe("worktrunk removal activity", () => {
     expect(later.captureCharFrame()).toContain("⠸ Removing worktree & pulling upstream...")
   })
 
-  test("closing renders the cycling dot window in the base color", async () => {
+  test("in-flight wraps at word boundaries in a narrow panel", async () => {
+const t = await renderPanel(ok([]), false, 30, 12, { phase: "in-flight" }, 0)
+const visible = lines(t.captureCharFrame())
+expect(visible.every((line) => line.length <= 30)).toBe(true)
+expect(visible.join(" ")).toContain("⠋ Removing worktree & pulling upstream...")
+})
+
+test("closing renders the cycling dot window in the base color", async () => {
     const first = await renderPanel(ok([]), false, 64, 12, { phase: "closing" }, 0)
     expect(first.captureCharFrame()).toContain("Closing session.")
     expect(span(first, "Closing session")?.fg?.equals(RGBA.fromHex(theme.text.base))).toBe(true)
@@ -351,7 +372,15 @@ describe("worktrunk removal activity", () => {
     expect(span(t, error)?.fg?.equals(RGBA.fromHex(theme.text.feedback.error.base))).toBe(true)
   })
 
-  test("no activity renders none of the removal rows", async () => {
+  test("a long failed-pull error wraps at word boundaries in a narrow panel", async () => {
+const error = "git pull failed: fatal: Not possible to fast-forward, aborting."
+const t = await renderPanel(ok([]), false, 30, 12, { phase: "failed", error }, 0)
+const visible = lines(t.captureCharFrame())
+expect(visible.every((line) => line.length <= 30)).toBe(true)
+expect(visible.join(" ")).toContain(error)
+})
+
+test("no activity renders none of the removal rows", async () => {
     const t = await renderPanel(ok([]))
     const frame = t.captureCharFrame()
     expect(frame).not.toContain("Removing worktree")
@@ -390,14 +419,18 @@ describe("worktrunk removal activity", () => {
     const first = await testRender(() => slotClaims[0]!.render({ sessionID: "ses-removal" }), { width: 64, height: 8 })
     await first.waitForFrame((frame) => frame.includes("Remove worktrunk git worktree"))
     await first.mockMouse.click(2, 1)
-    await first.waitForFrame((frame) => frame.includes("Removing worktree & pulling upstream..."))
+    await first.waitForFrame(
+      (frame) => frame.includes("Removing worktree & pulling upstream...") && !frame.includes("Remove worktrunk git worktree"),
+    )
     await first.dispose()
 
     const second = await testRender(() => slotClaims[0]!.render({ sessionID: "ses-removal" }), { width: 64, height: 8 })
     disposers.push(() => second.dispose())
     await second.waitForFrame((frame) => frame.includes("Removing worktree & pulling upstream..."))
     finish({ ok: false, message: "refused" })
-    await second.waitForFrame((frame) => !frame.includes("Removing worktree & pulling upstream..."))
+    await second.waitForFrame(
+      (frame) => !frame.includes("Removing worktree & pulling upstream...") && frame.includes("Remove worktrunk git worktree"),
+    )
     await cleanup?.()
   })
 })

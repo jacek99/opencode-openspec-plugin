@@ -256,7 +256,7 @@ function removalActivityRow(activity: RemovalActivity | undefined, theme: PanelT
       ? activity.error ?? "git pull failed"
       : closingLabel(frame)
   return (
-    <text wrapMode="none" selectable={false} fg={failed ? theme.text.feedback.error.base : theme.text.base}>{label}</text>
+    <text wrapMode="word" selectable={false} fg={failed ? theme.text.feedback.error.base : theme.text.base}>{label}</text>
   )
 }
 
@@ -318,7 +318,7 @@ export function PanelContent(
     <box>
       {title}
       {removalActivityRow(activity, theme, frame)}
-      {snapshot.worktrunkRemove === true ? (
+      {snapshot.worktrunkRemove === true && activity === undefined ? (
         // Gated server-side: the change has left the active list. Click moves the session
         // home and removes the worktree; the outcome arrives as a toast via the RPC result.
         <text wrapMode="none" selectable={false} fg={successBase(theme)} onMouseDown={onRemoveWorktrunk}>Remove worktrunk git worktree</text>
