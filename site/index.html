@@ -153,13 +153,23 @@
           <h3>Safe removal</h3>
           <p>Once a change leaves the active list and its worktree is clean and
              fully pushed, an actionable <code>Remove worktrunk git worktree</code>
-             label moves your session home first and removes the worktree.</p>
+             label moves your session home first, removes the worktree, and
+             refreshes the default branch with a <code>git pull</code> — an
+             animated <code>Removing worktree &amp; pulling upstream...</code>
+             row spans the wait, then <code>Closing session....</code> reads
+             for about a second before the session's tab closes on the home
+             screen. The moved-home session is kept — retrievable from the
+             session list with its history — and a failed pull holds the view
+             open with an error row instead of closing.</p>
         </div>
         <div class="feature-row">
           <h3>Never destructive</h3>
-          <p>Creation failures degrade silently — the marker just stays hidden.
-             Removal with uncommitted changes is refused explicitly with a
-             <code>commit &amp; push</code> hint, so nothing is ever lost.</p>
+          <p>Creation is verified additive — the session only moves into a
+             directory proven to be a new worktree, never the main checkout
+             or the session's own directory; failures degrade silently, the
+             marker just stays hidden. Removal with uncommitted changes is
+             refused explicitly with a <code>commit &amp; push</code> hint,
+             so nothing is ever lost.</p>
         </div>
       </div>
 

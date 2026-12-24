@@ -185,6 +185,24 @@ describe("worktrunk references", () => {
     expect(html).not.toMatch(/<a[^>]*>\s*Remove worktrunk git worktree/)
   })
 
+  it("the Safe removal card describes the removal close flow", () => {
+    const html = readFileSync(join(dist, "index.html"), "utf8")
+    expect(html).toContain("<code>Removing worktree &amp; pulling upstream...</code>")
+    expect(html).toContain("<code>Closing session....</code>")
+    expect(html).toContain("<code>git pull</code>")
+    expect(html).toContain("The moved-home session is kept")
+    expect(html).toContain("session list with its history")
+    expect(html).toContain("a failed pull holds the view")
+    expect(html).toContain("error row instead of closing")
+  })
+
+  it("the Never destructive card states the verified-additive creation guard", () => {
+    const html = readFileSync(join(dist, "index.html"), "utf8")
+    expect(html).toContain("Creation is verified additive")
+    expect(html).toContain("proven to be a new worktree, never the main checkout")
+    expect(html).toContain("or the session's own directory")
+  })
+
   it("inline links underline on hover", () => {
     const css = readFileSync(join(dist, "style.css"), "utf8")
     expect(css).toContain(
