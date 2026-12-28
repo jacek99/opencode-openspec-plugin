@@ -233,6 +233,7 @@ type TriggerHarness = {
  removed: { directory: string; force: boolean }[]
  synthetics: { sessionID: string; text: string; description: string }[]
  cleared: string[]
+ carried: [string, string][]
 }
 
 const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): TriggerHarness => {
@@ -245,6 +246,7 @@ const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): Trig
   removed: [],
   synthetics: [],
   cleared: [],
+  carried: [],
   deps: {
    ...baseCreateDeps,
    sessionDirectory: () => Promise.resolve(CANONICAL),
@@ -280,6 +282,11 @@ const makeTriggerHarness = (overrides: Partial<WorktrunkTriggerDeps> = {}): Trig
     return Promise.resolve()
    },
    directoryExists: () => true,
+   moveDirectory: (source, target) => {
+    harness.carried.push([source, target])
+    return Promise.resolve()
+   },
+   directoryEntries: () => Promise.resolve([".openspec.yaml"]),
    gitStatus: () => Promise.resolve({ stdout: CLEAN_PUSHED, exitCode: 0 }),
    sessionSynthetic: (input) => {
     harness.synthetics.push(input)
@@ -383,6 +390,7 @@ describe("createWorktrunkTrigger", () => {
   trigger("ses_1", newChangeCommand)
   await Bun.sleep(0)
   expect(harness.spawns).toEqual([])
+  expect(harness.carried).toEqual([])
  })
 
  test.each([
@@ -443,6 +451,148 @@ describe("createWorktrunkTrigger", () => {
   await Bun.sleep(0)
   expect(harness.moved).toEqual([])
   expect(harness.warns.length).toBe(1)
+ })
+
+ test("a new change command carries the scaffold before record, toast, and move", async () => {
+  const order: string[] = []
+  const harness = makeTriggerHarness({
+   storageSet: (key, value) => {
+    order.push("record")
+    harness.saved.push([key, value])
+    return Promise.resolve()
+   },
+   emitToast: (folder) => {
+    order.push("toast")
+    harness.toasts.push(folder)
+   },
+   sessionMove: (input) => {
+    order.push("move")
+    harness.moved.push(input)
+    return Promise.resolve(undefined)
+   },
+   moveDirectory: (source, target) => {
+    order.push("carry")
+    harness.carried.push([source, target])
+    return Promise.resolve()
+   },
+  })
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(harness.carried).toEqual([
+   ["/repo/openspec/changes/sidebar-tweak", "/repo/.wt/feature/JIRA-99-x/openspec/changes/sidebar-tweak"],
+  ])
+  expect(order).toEqual(["carry", "record", "toast", "move"])
+ })
+
+ test("a scaffold that appears during the wait is carried", async () => {
+  let scaffold = false
+  const harness = makeTriggerHarness({
+   scaffoldWaitMs: 50,
+   directoryExists: (path) => (path === "/repo/openspec/changes/sidebar-tweak/.openspec.yaml" ? scaffold : true),
+  })
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(10)
+  scaffold = true
+  await Bun.sleep(120)
+  expect(harness.carried).toEqual([
+   ["/repo/openspec/changes/sidebar-tweak", "/repo/.wt/feature/JIRA-99-x/openspec/changes/sidebar-tweak"],
+  ])
+  expect(harness.moved.length).toBe(1)
+ })
+
+ test("a scaffold that never appears proceeds silently with no carry call", async () => {
+  const harness = makeTriggerHarness({
+   scaffoldWaitMs: 20,
+   directoryExists: () => false,
+  })
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(150)
+  expect(harness.carried).toEqual([])
+  expect(harness.warns).toEqual([])
+  expect(harness.saved.length).toBe(1)
+  expect(harness.toasts).toEqual(["JIRA-99-x"])
+  expect(harness.moved.length).toBe(1)
+ })
+
+ test("an unsafe change name performs no filesystem call and logs the skip", async () => {
+  let lookups = 0
+  const harness = makeTriggerHarness({
+   directoryExists: () => {
+    lookups++
+    return true
+   },
+  })
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", "openspec new change ../escape")
+  await Bun.sleep(0)
+  expect(lookups).toBe(0)
+  expect(harness.carried).toEqual([])
+  expect(harness.warns.map(([message]) => message)).toContain(
+   "OpenSpec worktrunk scaffold carry skipped: unsafe change name",
+  )
+  expect(harness.saved.length).toBe(1)
+  expect(harness.moved.length).toBe(1)
+ })
+
+ test("a carry error degrades creation: no record, no toast, no move, orphan left", async () => {
+  const harness = makeTriggerHarness({
+   moveDirectory: () => Promise.reject(new Error("disk full")),
+  })
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(harness.saved).toEqual([])
+  expect(harness.toasts).toEqual([])
+  expect(harness.moved).toEqual([])
+  expect(harness.removed).toEqual([])
+  expect(harness.warns.length).toBe(1)
+  expect(harness.warns[0]?.[0]).toBe("OpenSpec worktrunk creation failed")
+ })
+
+ test("a second trigger for the same creation carries nothing", async () => {
+  const harness = makeTriggerHarness()
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(harness.spawns.length).toBe(1)
+  expect(harness.carried.length).toBe(1)
+  expect(harness.saved.length).toBe(1)
+  expect(harness.toasts).toEqual(["JIRA-99-x"])
+  expect(harness.moved).toEqual([{ sessionID: "ses_1", directory: "/repo/.wt/feature/JIRA-99-x" }])
+ })
+
+ test("a scaffold above the session directory is carried", async () => {
+  const harness = makeTriggerHarness({
+   sessionDirectory: () => Promise.resolve("/repo/sub"),
+   directoryExists: (path) => path !== "/repo/sub/openspec",
+  })
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(harness.carried).toEqual([
+   ["/repo/openspec/changes/sidebar-tweak", "/repo/.wt/feature/JIRA-99-x/openspec/changes/sidebar-tweak"],
+  ])
+  expect(harness.moved.length).toBe(1)
+ })
+
+ test("a source that already holds artifacts is left in place", async () => {
+  const harness = makeTriggerHarness({
+   directoryEntries: () => Promise.resolve([".openspec.yaml", "proposal.md"]),
+  })
+  const { trigger } = createWorktrunkTrigger(harness.deps)
+  trigger("ses_1", newChangeCommand)
+  await Bun.sleep(0)
+  expect(harness.carried).toEqual([])
+  expect(harness.saved.length).toBe(1)
+  expect(harness.toasts).toEqual(["JIRA-99-x"])
+  expect(harness.moved.length).toBe(1)
+  expect(
+   harness.warns.some(([message]) => message === "OpenSpec worktrunk scaffold carry skipped: source is not a fresh scaffold"),
+  ).toBe(true)
  })
 })
 

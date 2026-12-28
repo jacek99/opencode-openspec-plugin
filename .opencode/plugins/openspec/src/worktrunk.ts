@@ -197,6 +197,15 @@ export type WorktrunkTriggerDeps = CreateDeps & {
   /** Posts a notice into the session's history (index.ts wires this to
    * `ctx.session.synthetic` with `resume: false`, so it never wakes the agent). */
   readonly sessionSynthetic: (input: { sessionID: string; text: string; description: string }) => Promise<unknown>
+  /** Carries the CLI-written change scaffold into the created worktree:
+   * a recursive copy, then removal of the home source. */
+  readonly moveDirectory: (source: string, target: string) => Promise<void>
+  /** Names of the entries in a directory: tells a fresh scaffold from an existing
+   * change before anything is moved. */
+  readonly directoryEntries: (path: string) => Promise<readonly string[]>
+  /** How long creation waits (ms) for the CLI scaffold to appear before treating
+   * the source as missing — creation starts before the CLI writes. */
+  readonly scaffoldWaitMs?: number
   readonly reclassifyMs?: number
 }
 
@@ -248,6 +257,8 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
   let classifiedAt = 0
   let degraded = false
   let enabled = true
+  // A new-change call fires start() on both tool phases; the in-flight key blocks the re-entry race.
+  const startInFlight = new Set<string>()
   // The toggle key mirrors the marks pattern: one directory-scoped blob (D8).
   const toggleKey = `worktrunk:${deps.directory}`
   let seeded: Promise<void> | undefined
@@ -389,6 +400,47 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
     await seed()
   }
 
+  /** Carries the CLI's change scaffold (`openspec/changes/<changeName>/`) into the
+   * created worktree: copy it in, then remove the home copy — the worktree's copy is
+   * the single source of truth, so the change returns to main through the branch merge.
+   * The source is the nearest `openspec/` root at or above the session directory,
+   * because that is where the CLI writes. A name with path separators would escape
+   * `openspec/changes/`, so the carry skips it entirely; a source that already holds
+   * artifacts belongs to an existing change and stays put. Creation starts before the
+   * CLI writes, so a missing marker polls for a bounded window before the silent
+   * store-based skip; a thrown fs error rides start()'s catch-all. */
+  const carryScaffold = async (sessionDir: string, directory: string, changeName: string): Promise<void> => {
+    if (changeName.includes("/") || changeName.includes("\\") || changeName.includes("..")) {
+      deps.logWarning("OpenSpec worktrunk scaffold carry skipped: unsafe change name", new Error(changeName))
+      return
+    }
+    // The CLI writes to the nearest `openspec/` root at or above its cwd, which for a
+    // session in a subdirectory of the checkout is above the session directory.
+    let root = sessionDir
+    while (!deps.directoryExists(`${root}/openspec`)) {
+      const parent = root.slice(0, root.lastIndexOf("/"))
+      if (parent === root || !underCanonical(parent, deps.projectCanonical)) return
+      root = parent
+    }
+    const source = `${root}/openspec/changes/${changeName}`
+    const target = `${directory}/openspec/changes/${changeName}`
+    const deadline = Date.now() + (deps.scaffoldWaitMs ?? 2000)
+    // The CLI mkdir's before writing; polling the marker file, not the directory,
+    // keeps the copy from racing the write of an empty scaffold.
+    while (!deps.directoryExists(`${source}/.openspec.yaml`)) {
+      if (Date.now() >= deadline) return
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    // Only a fresh scaffold moves: a source that already holds artifacts belongs to an
+    // existing change (a re-run the CLI refuses) and stays in the home checkout.
+    const entries = await deps.directoryEntries(source)
+    if (entries.length !== 1 || entries[0] !== ".openspec.yaml") {
+      deps.logWarning("OpenSpec worktrunk scaffold carry skipped: source is not a fresh scaffold", new Error(source))
+      return
+    }
+    await deps.moveDirectory(source, target)
+  }
+
   const start = async (sessionID: string, changeName: string): Promise<void> => {
     if (!wtDetected()) return
     await seed()
@@ -414,9 +466,13 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
       deps.logWarning("OpenSpec worktrunk message scan failed", error)
     }
     const branch = branchFor(changeName, scanIssueId(texts))
+    const startKey = `${sessionID}:${changeName}`
+    if (startInFlight.has(startKey)) return
+    startInFlight.add(startKey)
     try {
       const { directory } = await createViaWt(deps, branch)
       await assertAdditiveCreation(deps, directory, sessionDir)
+      await carryScaffold(sessionDir, directory, changeName)
       try {
         await deps.storageSet(
           recordKey(directory),
@@ -433,6 +489,8 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
       // no worktree, nothing surfaced to the user.
       degraded = true
       deps.logWarning("OpenSpec worktrunk creation failed", error)
+    } finally {
+      startInFlight.delete(startKey)
     }
   }
 
