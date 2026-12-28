@@ -42,14 +42,15 @@ const sessionIdSchema: StandardSchemaV1<unknown, { sessionID: string }> = {
   },
 }
 /** Passthrough validator for the removal result: the toast text rides the RPC result,
- * not an event — events are location-scoped and the session has moved home by then. */
+ * not an event — events are location-scoped and the session has moved home by then. A
+ * success must carry the home directory it moved to, so the TUI never navigates blind. */
 const removalSchema: StandardSchemaV1<unknown, RemovalResult> = {
   "~standard": {
     version: 1,
     vendor: "openspec",
     validate: (value: unknown) => {
-      const result = value as { ok?: unknown; message?: unknown; pull?: unknown } | null
-      if (typeof result?.ok !== "boolean" || typeof result.message !== "string") {
+      const result = value as { ok?: unknown; message?: unknown; pull?: unknown; home?: unknown } | null
+      if (typeof result?.ok !== "boolean" || typeof result.message !== "string" || (result.ok && typeof result.home !== "string")) {
         return { issues: [{ message: "invalid worktrunk removal output" }] }
       }
       if (result.pull !== undefined) {

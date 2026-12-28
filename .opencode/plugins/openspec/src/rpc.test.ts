@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { openspecRpc } from "./rpc.ts"
 import type { Snapshot } from "./state.ts"
+import type { RemovalResult } from "./worktrunk.ts"
 
 const output = openspecRpc.methods.get.output["~standard"]
 const eventSchema = openspecRpc.events.updated.schema["~standard"]
@@ -60,16 +61,18 @@ describe("rpc removeWorktrunk schemas", () => {
     expect(await input.validate(null)).toHaveProperty("issues")
   })
   test("success and failure results pass through unchanged", async () => {
-    const ok = { ok: true, message: "Removed worktree JIRA-99-x; branch deleted" }
-    const refused = { ok: false, message: "wt remove refused: uncommitted changes — worktree kept" }
+    const ok: RemovalResult = { ok: true, message: "Removed worktree JIRA-99-x; branch deleted", home: "/repo" }
+    const refused: RemovalResult = { ok: false, message: "wt remove refused: uncommitted changes — worktree kept" }
     expect(await removal.validate(ok)).toEqual({ value: ok })
     expect(await removal.validate(refused)).toEqual({ value: refused })
     expect(await removal.validate({ ok: "yes", message: 1 })).toHaveProperty("issues")
     expect(await removal.validate({})).toHaveProperty("issues")
+    expect(await removal.validate({ ok: true, message: "removed" })).toHaveProperty("issues")
+    expect(await removal.validate({ ok: true, message: "removed", home: 7 })).toHaveProperty("issues")
   })
   test("every pull status passes; unknown statuses and non-string errors are rejected", async () => {
     for (const status of ["pulled", "skipped", "failed"] as const) {
-      const result = { ok: true, message: "removed", pull: { status, error: "detail" } }
+      const result = { ok: true, message: "removed", pull: { status, error: "detail" }, home: "/repo" }
       expect(await removal.validate(result)).toEqual({ value: result })
     }
     expect(await removal.validate({ ok: true, message: "removed", pull: { status: "running" } })).toHaveProperty("issues")

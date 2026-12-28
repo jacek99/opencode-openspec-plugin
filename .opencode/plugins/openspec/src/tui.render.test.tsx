@@ -791,7 +791,7 @@ describe("worktrunk removal wiring", () => {
           get: () => Promise.resolve(snapshot),
           removeWorktrunk: (input: unknown) => {
             removalInputs.push(input)
-            return Promise.resolve({ ok: true, message: "Removed worktree repo.x" })
+            return Promise.resolve({ ok: true, message: "Removed worktree repo.x", home: "/repo" })
           },
           events: { on: () => () => {} },
         }),
@@ -829,7 +829,7 @@ describe("worktrunk removal wiring", () => {
     expect(navigateCalls).toEqual([])
     await new Promise((resolve) => setTimeout(resolve, 1050))
     expect(closeCalls).toEqual(["ses-remove"])
-    expect(navigateCalls).toEqual([{ type: "home" }])
+    expect(navigateCalls).toEqual([{ type: "home", location: { directory: "/repo" } }])
   })
 })
 

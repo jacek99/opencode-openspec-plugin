@@ -450,7 +450,8 @@ SHALL be posted.
 When a worktree removal succeeds and its pull outcome is pulled or skipped, the TUI
 SHALL run the closing sequence — the animated closing message with its 1-second read
 window — then close the removed session's tab when session tabs are enabled and show
-the home screen. The moved-home session SHALL NOT be deleted: it SHALL remain
+the home screen, opened at the directory the session was moved to. The moved-home
+session SHALL NOT be deleted: it SHALL remain
 retrievable from the session list with its history. On a failed or refused removal,
 or a failed or timed-out pull, the TUI view SHALL stay unchanged and the tab SHALL
 NOT close on its own.
@@ -481,6 +482,17 @@ NOT close on its own.
 - **WHEN** removal succeeds and the session has been moved home
 - **THEN** the session is not deleted and remains listed with its history for later
   retrieval
+
+#### Scenario: Home prompt lands in the home directory
+- **WHEN** removal succeeds in a session whose host was started inside the removed
+worktree
+- **THEN** the home screen's prompt is located in the directory the session was moved
+to, not in the removed worktree's directory
+
+#### Scenario: Home prompt follows the default checkout
+- **WHEN** removal succeeds and the record's home directory was missing, so the session
+moved to the project's default checkout
+- **THEN** the home screen is opened at the project's default checkout
 
 ### Requirement: Removal label hides during the removal activity
 From the click that invokes the removal action until that action ends, the sidebar
