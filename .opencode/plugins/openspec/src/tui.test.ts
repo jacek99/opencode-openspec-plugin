@@ -403,7 +403,7 @@ closeTab: () => {
 calls.push("close")
 return closeReturns
 },
-navigateHome: () => calls.push("home"),
+navigateHome: (directory) => calls.push(`home:${directory}`),
 closeDelayMs: 5,
 })
 return { onRemove, calls, activities: activityStore.activities, activityChanges: activityStore.changes }
@@ -412,7 +412,7 @@ const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
 
 test("success animates, toasts, waits, closes the tab, and lands on home", async () => {
 const { onRemove, calls, activities, activityChanges } = fakeDeps(() =>
-Promise.resolve({ ok: true, message: "Removed worktree repo.x", pull: { status: "pulled" } }),
+Promise.resolve({ ok: true, message: "Removed worktree repo.x", pull: { status: "pulled" }, home: "/repo" }),
 )
 onRemove()
 expect(activities.ses_1).toEqual({ phase: "in-flight" })
@@ -420,26 +420,26 @@ await tick()
 expect(calls).toEqual(["toast:Removed worktree repo.x"])
 expect(activities.ses_1).toEqual({ phase: "closing" })
 await tick(10)
-expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home"])
+expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home:/repo"])
 expect(activities.ses_1).toBeUndefined()
 expect(activityChanges).toEqual(["ses_1:in-flight", "ses_1:closing", "ses_1:clear"])
 })
 
 test("a skipped pull runs the closing sequence and home navigation even when close returns false", async () => {
 const { onRemove, calls } = fakeDeps(
-() => Promise.resolve({ ok: true, message: "Removed worktree repo.x", pull: { status: "skipped" } }),
+() => Promise.resolve({ ok: true, message: "Removed worktree repo.x", pull: { status: "skipped" }, home: "/repo" }),
 false,
 )
 onRemove()
 await tick(10)
-expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home"])
+expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home:/repo"])
 })
 
 test("a legacy success without a pull outcome still closes", async () => {
-const { onRemove, calls } = fakeDeps(() => Promise.resolve({ ok: true, message: "Removed worktree repo.x" }))
+const { onRemove, calls } = fakeDeps(() => Promise.resolve({ ok: true, message: "Removed worktree repo.x", home: "/repo" }))
 onRemove()
 await tick(10)
-expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home"])
+expect(calls).toEqual(["toast:Removed worktree repo.x", "close", "home:/repo"])
 })
 
 test("a refused removal only toasts, clears activity, and keeps the view", async () => {
@@ -464,6 +464,7 @@ Promise.resolve({
 ok: true,
 message: "Removed worktree repo.x",
 pull: { status: "failed", error: "git pull failed: fast-forward refused" },
+home: "/repo",
 }),
 )
 onRemove()
@@ -486,14 +487,14 @@ onRemove()
 onRemove()
 expect(requests).toBe(1)
 expect(activities.ses_1).toEqual({ phase: "in-flight" })
-resolveRemoval({ ok: true, message: "done", pull: { status: "skipped" } })
+resolveRemoval({ ok: true, message: "done", pull: { status: "skipped" }, home: "/repo" })
 await tick(10)
 })
 
 test("closing one session preserves another session's activity", async () => {
 const store = fakeActivities({ ses_other: { phase: "failed", error: "keep this" } })
 const { onRemove, activities } = fakeDeps(
-() => Promise.resolve({ ok: true, message: "done", pull: { status: "pulled" } }),
+() => Promise.resolve({ ok: true, message: "done", pull: { status: "pulled" }, home: "/repo" }),
 true,
 "ses_1",
 store,

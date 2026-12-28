@@ -1,4 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui"
+import type { Destination } from "@opencode/plugin/tui/context"
 import type { LocationRef } from "@opencode/client"
 import { createSignal, For, onCleanup, Show } from "solid-js"
 import type { RGBA, TextNodeOptions } from "@opentui/core"
@@ -132,7 +133,7 @@ setActivity: (sessionID: string, activity: RemovalActivity | undefined) => void
 removeWorktrunk: () => Promise<RemovalResult>
 toast: (message: string) => void
 closeTab: () => boolean
-navigateHome: () => void
+navigateHome: (directory: string) => void
 closeDelayMs?: number
 }) {
 const closeDelayMs = deps.closeDelayMs ?? 1000
@@ -154,7 +155,7 @@ return
 deps.setActivity(deps.sessionID, { phase: "closing" })
 setTimeout(() => {
 deps.closeTab()
-deps.navigateHome()
+deps.navigateHome(result.home)
 deps.setActivity(deps.sessionID, undefined)
 }, closeDelayMs)
 })
@@ -464,7 +465,8 @@ export default Plugin.define({
           context.client.rpc(openspecRpc).removeWorktrunk({ sessionID: props.sessionID }, { location: context.location }),
         toast: (message) => context.ui.toast.show({ message, duration: 5000 }),
         closeTab: () => context.ui.tabs.close(props.sessionID),
-        navigateHome: () => context.ui.router.navigate({ type: "home" }),
+        // shortcut: the home route's location is missing from the published @opencode/plugin types, cast until upstream declares it.
+        navigateHome: (directory) => context.ui.router.navigate({ type: "home", location: { directory } } as Destination),
       })
       return (
         // Show's function-child receives an ACCESSOR, not the value — that was the

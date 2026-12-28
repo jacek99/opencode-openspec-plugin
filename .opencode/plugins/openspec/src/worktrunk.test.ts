@@ -795,7 +795,9 @@ describe("no wt fallback", () => {
     expect(await service.toggle()).toBe(false)
     service.trigger("ses_1", newChangeCommand)
     await Bun.sleep(0)
-    expect(await service.remove("ses_1")).toEqual({ ok: false, message: "Worktrunk integration is inactive; worktree kept" })
+    const inactive = await service.remove("ses_1")
+    expect(inactive).toEqual({ ok: false, message: "Worktrunk integration is inactive; worktree kept" })
+    expect(inactive).not.toHaveProperty("home")
 
     expect(reads).toEqual([])
     expect(calls).toEqual([])
@@ -1063,30 +1065,33 @@ describe("remove", () => {
     })
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
-    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x; branch deleted", pull: { status: "skipped" } })
+    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x; branch deleted", pull: { status: "skipped" }, home: CANONICAL })
     expect(order).toEqual([`move:${CANONICAL}`, "wt", "refresh", `clear:worktrunk:record:${WT_DIR}`])
     expect(spawns).toEqual([{ args: ["remove", WT_BRANCH, "-y", "--format", "json"], cwd: CANONICAL }])
   })
   test("tier 1 removes through the host without force", async () => {
     const order: string[] = []
-    const harness = worktreeHarness({
-      pluginIds: () => Promise.resolve(["worktrunk"]),
-      sessionMove: () => {
-        order.push("move")
-        return Promise.resolve(undefined)
+    const harness = worktreeHarness(
+      {
+        pluginIds: () => Promise.resolve(["worktrunk"]),
+        sessionMove: () => {
+          order.push("move")
+          return Promise.resolve(undefined)
+        },
+        worktreeRemove: (input) => {
+          order.push(`host:${input.directory}:${input.force}`)
+          return Promise.resolve()
+        },
+        storageRemove: (key) => {
+          order.push(`clear:${key}`)
+          return Promise.resolve()
+        },
       },
-      worktreeRemove: (input) => {
-        order.push(`host:${input.directory}:${input.force}`)
-        return Promise.resolve()
-      },
-      storageRemove: (key) => {
-        order.push(`clear:${key}`)
-        return Promise.resolve()
-      },
-    })
+      "/session/home",
+    )
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
-    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x", pull: { status: "skipped" } })
+    expect(result).toEqual({ ok: true, message: "Removed worktree JIRA-99-x", pull: { status: "skipped" }, home: "/session/home" })
     expect(order).toEqual(["move", `host:${WT_DIR}:false`, `clear:worktrunk:record:${WT_DIR}`])
     expect(harness.spawns).toHaveLength(0)
   })
@@ -1106,7 +1111,8 @@ describe("remove", () => {
     )
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
-    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.home).toBe(CANONICAL)
     expect(harness.moved).toEqual([{ sessionID: "ses_1", directory: CANONICAL }])
   })
   test("a failed move aborts before any removal and keeps the record", async () => {
@@ -1117,6 +1123,7 @@ describe("remove", () => {
     const result = await service.remove("ses_1")
     expect(result.ok).toBe(false)
     expect(result.message).toContain("no such session")
+    expect(result).not.toHaveProperty("home")
     expect(harness.spawns).toHaveLength(0)
     expect(harness.removed).toHaveLength(0)
     expect(harness.cleared).toHaveLength(0)
@@ -1131,6 +1138,7 @@ describe("remove", () => {
     expect(result.ok).toBe(false)
     expect(result.message).toContain("wt remove refused:")
     expect(result.message).toContain("uncommitted changes")
+    expect(result).not.toHaveProperty("home")
     expect(harness.cleared).toHaveLength(0)
   })
   test("a missing wt binary surfaces as a failure, not a crash", async () => {
@@ -1142,6 +1150,7 @@ describe("remove", () => {
     expect(result.ok).toBe(false)
     expect(result.message).toContain("Worktree removal failed:")
     expect(result.message).toContain("ENOENT")
+    expect(result).not.toHaveProperty("home")
     expect(harness.cleared).toHaveLength(0)
   })
   test("an inactive integration refuses removal before reading or moving anything", async () => {
@@ -1170,6 +1179,7 @@ describe("remove", () => {
     const harness = worktreeHarness({ gitStatus: git.exec }, "/home/jacek/src/repo-main")
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
+    if (!result.ok) throw new Error(result.message)
     expect(result.pull).toEqual({ status: "pulled" })
     expect(harness.synthetics).toEqual([
       {
@@ -1196,13 +1206,16 @@ describe("remove", () => {
     await Bun.sleep(0)
     expect(settled).toBe(false)
     finishPull({ stdout: "Already up to date.\n", exitCode: 0 })
-    expect((await removal).pull).toEqual({ status: "pulled" })
+    const result = await removal
+    if (!result.ok) throw new Error(result.message)
+    expect(result.pull).toEqual({ status: "pulled" })
   })
   test("a home checkout on any other branch logs and skips", async () => {
     const git = jobGit({ stdout: "## feature/x...origin/feature/x\n", exitCode: 0 })
     const harness = worktreeHarness({ gitStatus: git.exec })
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
+    if (!result.ok) throw new Error(result.message)
     expect(result.pull).toEqual({ status: "skipped" })
     expect(harness.synthetics).toHaveLength(0)
     expect(git.calls.filter((call) => call.args[0] === "pull")).toHaveLength(0)
@@ -1218,7 +1231,9 @@ describe("remove", () => {
     for (const git of cases) {
       const harness = worktreeHarness({ gitStatus: git.exec })
       const service = createWorktrunkTrigger(harness.deps)
-      expect((await service.remove("ses_1")).pull).toEqual({ status: "skipped" })
+      const result = await service.remove("ses_1")
+      if (!result.ok) throw new Error(result.message)
+      expect(result.pull).toEqual({ status: "skipped" })
       expect(harness.synthetics).toHaveLength(0)
       expect(git.calls.filter((call) => call.args[0] === "pull")).toHaveLength(0)
       expect(harness.warns.map(([message]) => message)).toContain("OpenSpec worktrunk upstream refresh failed")
@@ -1231,7 +1246,7 @@ describe("remove", () => {
         args[0] === failingCall ? Promise.reject(new Error(`${failingCall} failed`)) : git.exec(args, options)
       const harness = worktreeHarness({ gitStatus: exec })
       const result = await createWorktrunkTrigger(harness.deps).remove("ses_1")
-      expect(result.ok).toBe(true)
+      if (!result.ok) throw new Error(result.message)
       expect(result.pull).toEqual({ status: "skipped" })
       expect(git.calls.filter((call) => call.args[0] === "pull")).toHaveLength(0)
       expect(harness.warns.map(([message]) => message)).toContain("OpenSpec worktrunk upstream refresh failed")
@@ -1246,6 +1261,7 @@ describe("remove", () => {
     const harness = worktreeHarness({ gitStatus: git.exec })
     const service = createWorktrunkTrigger(harness.deps)
     const result = await service.remove("ses_1")
+    if (!result.ok) throw new Error(result.message)
     expect(result.pull).toEqual({
       status: "failed",
       error: "git pull failed: fatal: Not possible to fast-forward, aborting.",
@@ -1261,6 +1277,7 @@ describe("remove", () => {
     const git = jobGit(undefined, undefined, { stdout: "", stderr: "timed out", exitCode: -1 })
     const harness = worktreeHarness({ gitStatus: git.exec })
     const result = await createWorktrunkTrigger(harness.deps).remove("ses_1")
+    if (!result.ok) throw new Error(result.message)
     expect(result.pull).toEqual({ status: "failed", error: "git pull timed out after 30s" })
     expect(harness.synthetics[1]).toEqual({
       sessionID: "ses_1",
@@ -1274,6 +1291,7 @@ describe("remove", () => {
       args[0] === "pull" ? Promise.reject(new Error("spawn git ENOENT")) : git.exec(args, options)
     const harness = worktreeHarness({ gitStatus: exec })
     const result = await createWorktrunkTrigger(harness.deps).remove("ses_1")
+    if (!result.ok) throw new Error(result.message)
     expect(result.pull).toEqual({ status: "failed", error: "git pull failed: spawn git ENOENT" })
     expect(harness.synthetics[1]).toEqual({
       sessionID: "ses_1",

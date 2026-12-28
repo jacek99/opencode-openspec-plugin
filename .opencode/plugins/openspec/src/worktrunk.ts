@@ -228,8 +228,10 @@ export const recordKey = (directory: string): string => `worktrunk:record:${dire
 
 export type PullOutcome = { status: "pulled" | "skipped" | "failed"; error?: string }
 
-/** Outcome of an explicit removal click; `message` is the user-facing toast text. */
-export type RemovalResult = { ok: boolean; message: string; pull?: PullOutcome }
+/** Outcome of an explicit removal click; `message` is the user-facing toast text. The
+ * success arm carries `home`: the directory the session was moved to, so the TUI can
+ * open the home screen there instead of the host's (possibly deleted) launch directory. */
+export type RemovalResult = { ok: false; message: string } | { ok: true; message: string; pull?: PullOutcome; home: string }
 
 /** `git status --porcelain=v1 --branch --untracked-files=normal` output reads as safe to
  * remove iff it is exactly the header line, the branch tracks an upstream (`...`), and the
@@ -590,7 +592,7 @@ export function createWorktrunkTrigger(deps: WorktrunkTriggerDeps): {
       .storageRemove(recordKey(deps.directory))
       .catch((error) => deps.logWarning("OpenSpec worktrunk record removal failed", error))
     const pull = await refreshUpstream(sessionID, home)
-    return { ok: true, message: `Removed worktree ${folderName(record.directory)}${branchNote}`, pull }
+    return { ok: true, message: `Removed worktree ${folderName(record.directory)}${branchNote}`, pull, home }
   }
 
   return {
