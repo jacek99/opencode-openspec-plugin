@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { realpath } from "node:fs/promises"
+import { cp, readdir, realpath, rm } from "node:fs/promises"
 import { Plugin } from "@opencode/plugin/effect"
 import { Effect } from "effect"
 import { createPromptHandler, createSessionBinder } from "./skills.ts"
@@ -156,6 +156,9 @@ export default Plugin.define({
             }),
           ),
         directoryExists: (directory) => existsSync(directory),
+        moveDirectory: (source, target) =>
+          cp(source, target, { recursive: true, force: true }).then(() => rm(source, { recursive: true, force: true })),
+        directoryEntries: (path) => readdir(path),
       })
       const onToolEvent = createToolEventHandler({
         directory: ctx.location.directory,
