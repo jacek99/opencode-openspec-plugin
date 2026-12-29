@@ -88,7 +88,16 @@ export function createSnapshotStore(
       .then((value) => {
         if (pendingGet?.epoch === myEpoch) pendingGet = undefined
         if (superseded || myEpoch !== epoch) return
-        if (isSnapshot(value)) setSnapshot(value)
+        // Provenance: drop data known to come from another directory — after a worktree
+        // switch a foreign location's snapshot would pin stale proposals. Malformed or
+        // foreign data, like a rejection, keeps the cycle alive; provenance either side
+        // cannot state (pre-stamp server, panel without a location) applies as before.
+        const directory = getLocation?.()?.directory
+        if (!isSnapshot(value) || (value.directory !== undefined && directory !== undefined && value.directory !== directory)) {
+          if (!stopped) retry = setTimeout(fetchOnce, retryMs)
+          return
+        }
+        setSnapshot(value)
       })
       .catch(() => {
         if (pendingGet?.epoch === myEpoch) pendingGet = undefined

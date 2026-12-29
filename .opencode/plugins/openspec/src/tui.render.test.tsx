@@ -32,7 +32,7 @@ const view = (overrides: Partial<ProposalView>): ProposalView => ({
   ...overrides,
 })
 
-const ok = (proposals: ProposalView[]): Snapshot => ({ kind: "ok", proposals })
+const ok = (proposals: ProposalView[]): Snapshot => ({ kind: "ok", directory: "/tmp/opencode/project", proposals })
 
 const disposers: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -134,7 +134,7 @@ describe("PanelContent", () => {
   })
 
   test("a detached activity row rides above the list, never displacing it", async () => {
-    const snapshot: Snapshot = { kind: "ok", proposals: [view({ name: "add-ci", mostCurrent: true })], activity: "exploring" }
+    const snapshot: Snapshot = { kind: "ok", directory: "/tmp/opencode/project", proposals: [view({ name: "add-ci", mostCurrent: true })], activity: "exploring" }
     const t = await renderPanel(snapshot)
     const frame = t.captureCharFrame()
     expect(frame).toContain("Exploring...")
@@ -144,7 +144,7 @@ describe("PanelContent", () => {
   })
 
   test("the activity row replaces the empty state in both panel modes", async () => {
-    const snapshot: Snapshot = { kind: "ok", proposals: [], activity: "exploring" }
+    const snapshot: Snapshot = { kind: "ok", directory: "/tmp/opencode/project", proposals: [], activity: "exploring" }
     const expanded = await renderPanel(snapshot)
     const expandedFrame = expanded.captureCharFrame()
     expect(expandedFrame).toContain("▼ OpenSpec")
@@ -182,7 +182,7 @@ describe("PanelContent", () => {
     const empty = await renderPanel(ok([]))
     expect(fg(empty, "No active proposals").equals(RGBA.fromHex(theme.text.muted))).toBe(true)
 
-    const err = await renderPanel({ kind: "cli-unavailable" })
+    const err = await renderPanel({ kind: "cli-unavailable", directory: "/tmp/opencode/project" })
     expect(fg(err, ERROR_ROW).equals(RGBA.fromHex(theme.text.feedback.error.base))).toBe(true)
 
     const collapsed = await renderPanel(ok([view({ name: "add-ci", mostCurrent: true })]), true)
@@ -239,21 +239,21 @@ describe("PanelContent", () => {
   })
 
   test("cli-unavailable renders the error row when expanded", async () => {
-    const t = await renderPanel({ kind: "cli-unavailable" })
+    const t = await renderPanel({ kind: "cli-unavailable", directory: "/tmp/opencode/project" })
     const frame = t.captureCharFrame()
     expect(frame).toContain("▼ OpenSpec")
     expect(frame).toContain(ERROR_ROW)
   })
 
   test("cli-unavailable still renders the error row when collapsed", async () => {
-    const t = await renderPanel({ kind: "cli-unavailable" }, true)
+    const t = await renderPanel({ kind: "cli-unavailable", directory: "/tmp/opencode/project" }, true)
     const frame = t.captureCharFrame()
     expect(frame).toContain("▶ OpenSpec")
     expect(frame).toContain(ERROR_ROW)
   })
 
   test("no-root renders nothing", async () => {
-    const t = await renderPanel({ kind: "no-root" })
+    const t = await renderPanel({ kind: "no-root", directory: "/tmp/opencode/project" })
     expect(t.captureCharFrame().trim()).toBe("")
   })
 })
@@ -337,7 +337,7 @@ test("absent in the collapsed panel even when gated", async () => {
   })
 
   test("absent on the cli-unavailable panel even when gated", async () => {
-    const t = await renderPanel(gated({ kind: "cli-unavailable" }))
+    const t = await renderPanel(gated({ kind: "cli-unavailable", directory: "/tmp/opencode/project" }))
     expect(t.captureCharFrame()).not.toContain(LABEL)
     expect(t.captureCharFrame()).toContain(ERROR_ROW)
   })
@@ -407,7 +407,7 @@ test("no activity renders none of the removal rows", async () => {
         }),
       },
       data: { session: { status: () => "idle" } },
-      location: undefined,
+      location: { directory: "/tmp/opencode/project" },
       ui: {
         slot: (claim: { append: string; render: (input?: { sessionID?: string }) => JSX.Element }) => {
           slotClaims.push(claim)
@@ -482,7 +482,7 @@ describe("worktrunk blocked hint", () => {
     expect(active.captureCharFrame()).not.toContain(HINT_L1)
     const collapsed = await renderPanel(blocked(current), true)
     expect(collapsed.captureCharFrame()).not.toContain(HINT_L1)
-    const error = await renderPanel(blocked({ kind: "cli-unavailable" }))
+    const error = await renderPanel(blocked({ kind: "cli-unavailable", directory: "/tmp/opencode/project" }))
     expect(error.captureCharFrame()).not.toContain(HINT_L1)
     expect(error.captureCharFrame()).toContain(ERROR_ROW)
   })
@@ -553,7 +553,7 @@ describe("location change", () => {
     current = worktreeLocation
     updated({
       location: worktreeLocation,
-      data: { snapshot: { ...ok([view({ name: "post-move" })]), worktrunk: "tier-2" } },
+      data: { snapshot: { ...ok([view({ name: "post-move" })]), directory: worktreeLocation.directory, worktrunk: "tier-2" } },
     })
     await t.renderOnce()
     const frame = t.captureCharFrame()
@@ -630,7 +630,7 @@ describe("ready-label launcher", () => {
         },
       },
       data: { session: { status: () => sessionStatus } },
-      location: undefined,
+      location: { directory: "/tmp/opencode/project" },
       ui: {
         slot: (claim: { append: string; render: (input?: { sessionID?: string }) => JSX.Element }) => {
           slotClaims.push(claim)
@@ -736,9 +736,9 @@ describe("FooterContent", () => {
   })
 
   test("zero proposals show the activity label; without activity, nothing renders", async () => {
-    const active = await renderFooter({ kind: "ok", proposals: [], activity: "exploring" })
+    const active = await renderFooter({ kind: "ok", directory: "/tmp/opencode/project", proposals: [], activity: "exploring" })
     expect(active.captureCharFrame().trim()).toBe("Exploring...")
-    for (const snapshot of [ok([]), { kind: "no-root" } as Snapshot, { kind: "cli-unavailable" } as Snapshot]) {
+    for (const snapshot of [ok([]), { kind: "no-root", directory: "/tmp/opencode/project" } as Snapshot, { kind: "cli-unavailable", directory: "/tmp/opencode/project" } as Snapshot]) {
       const t = await renderFooter(snapshot)
       expect(t.captureCharFrame().trim()).toBe("")
     }
@@ -784,7 +784,7 @@ describe("worktrunk removal wiring", () => {
     const closeCalls: Array<string | undefined> = []
     const navigateCalls: unknown[] = []
     const toastCalls: unknown[] = []
-    const snapshot: Snapshot = { kind: "ok", proposals: [], worktrunk: "tier-2", worktrunkRemove: true }
+    const snapshot: Snapshot = { kind: "ok", directory: "/tmp/opencode/project", proposals: [], worktrunk: "tier-2", worktrunkRemove: true }
     const context = {
       client: {
         rpc: () => ({
@@ -796,7 +796,7 @@ describe("worktrunk removal wiring", () => {
           events: { on: () => () => {} },
         }),
       },
-      location: undefined,
+      location: { directory: "/tmp/opencode/project" },
       ui: {
         slot: (claim: { append: string; render: (input?: { sessionID?: string }) => JSX.Element }) => {
           slotClaims.push(claim)
@@ -855,7 +855,7 @@ describe("Plugin setup", () => {
           events: { on: () => () => { unsubCalls++ } },
         }),
       },
-      location: undefined,
+      location: { directory: "/tmp/opencode/project" },
       ui: {
         slot: (claim: { append: string; render: (input?: { sessionID?: string }) => JSX.Element }) => {
           slotClaims.push(claim)

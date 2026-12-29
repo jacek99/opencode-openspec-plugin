@@ -39,16 +39,22 @@ export type ProposalView = {
   mostCurrent: boolean
 }
 
+// directory: the project directory the producing instance fetched in. Producers always stamp
+// it (deriveState takes it); optional on the wire only for a server predating the stamp.
 export type Snapshot =
-  | { kind: "ok"; proposals: ProposalView[]; activity?: ActivityPhase; worktrunk?: WorktrunkTier; worktrunkRemove?: true; worktrunkBlocked?: true }
-  | { kind: "no-root"; worktrunk?: WorktrunkTier; worktrunkRemove?: true; worktrunkBlocked?: true }
-  | { kind: "cli-unavailable"; worktrunk?: WorktrunkTier; worktrunkRemove?: true; worktrunkBlocked?: true }
+  | { kind: "ok"; directory?: string; proposals: ProposalView[]; activity?: ActivityPhase; worktrunk?: WorktrunkTier; worktrunkRemove?: true; worktrunkBlocked?: true }
+  | { kind: "no-root"; directory?: string; worktrunk?: WorktrunkTier; worktrunkRemove?: true; worktrunkBlocked?: true }
+  | { kind: "cli-unavailable"; directory?: string; worktrunk?: WorktrunkTier; worktrunkRemove?: true; worktrunkBlocked?: true }
 
 /** Runtime shape check at the RPC trust boundary, shared by the schema validators (rpc.ts)
  * and the TUI store: a malformed value must never reach `snapshot.proposals.length`.
  * Item-level fields are not re-validated — the server is the producer; this guards transport. */
 export function isSnapshot(value: unknown): value is Snapshot {
   if (typeof value !== "object" || value === null) return false
+  // Provenance: absent only from a server predating the stamp — such data cannot be compared,
+  // so it stays valid; a present directory must be a string.
+  const directory = (value as { directory?: unknown }).directory
+  if (directory !== undefined && typeof directory !== "string") return false
   const worktrunk = (value as { worktrunk?: unknown }).worktrunk
   if (worktrunk !== undefined && worktrunk !== "tier-1" && worktrunk !== "tier-2") return false
   const worktrunkRemove = (value as { worktrunkRemove?: unknown }).worktrunkRemove
@@ -107,10 +113,11 @@ const markedState = (durable: ProposalState, phase: LiveMark["phase"]): Proposal
  * order as fallback, counts verbatim, and at most one detached activity. */
 export function deriveState(
   fetch: FetchResult,
+  directory: string,
   marks: readonly LiveMark[] = [],
   activity?: ActivityPhase,
 ): Snapshot {
-  if (fetch.kind !== "ok") return fetch
+  if (fetch.kind !== "ok") return { ...fetch, directory }
   const newest = new Map<string, LiveMark>()
   const fetchedNames = new Set(fetch.proposals.map((proposal) => proposal.name))
   let head: LiveMark | undefined
@@ -121,6 +128,7 @@ export function deriveState(
   }
   return {
     kind: "ok",
+    directory,
     proposals: fetch.proposals.map((proposal, index) => {
       const mark = newest.get(proposal.name)
       const durable = durableState(proposal)

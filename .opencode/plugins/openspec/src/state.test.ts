@@ -36,7 +36,7 @@ describe("deriveState durable ladder", () => {
       artifacts: artifacts(["proposal", "done"], ["specs", "ready"], ["tasks", "blocked"]),
     })
     const bare = proposal({ name: "bare", taskStatus: "complete", artifacts: [] })
-    expect(okViews(deriveState(fetchOk(done, bare))).map((view) => view.state)).toEqual([
+    expect(okViews(deriveState(fetchOk(done, bare), "/proj")).map((view) => view.state)).toEqual([
       "ready-to-archive",
       "ready-to-archive",
     ])
@@ -47,7 +47,7 @@ describe("deriveState durable ladder", () => {
       taskStatus: "in-progress",
       artifacts: artifacts(["proposal", "done"], ["specs", "ready"], ["tasks", "ready"]),
     })
-    expect(okViews(deriveState(fetchOk(checked)))[0]!.state).toBe("ready-to-apply")
+    expect(okViews(deriveState(fetchOk(checked), "/proj"))[0]!.state).toBe("ready-to-apply")
   })
 
   test("zero-checkbox tasks with all four documents done are ready-to-apply", () => {
@@ -58,7 +58,7 @@ describe("deriveState durable ladder", () => {
       totalTasks: 0,
       artifacts: fourDocs,
     })
-    expect(okViews(deriveState(fetchOk(four)))[0]!.state).toBe("ready-to-apply")
+    expect(okViews(deriveState(fetchOk(four), "/proj"))[0]!.state).toBe("ready-to-apply")
   })
 
   test("a skipped artifact counts as satisfied for the planning gate", () => {
@@ -69,7 +69,7 @@ describe("deriveState durable ladder", () => {
       totalTasks: 0,
       artifacts: artifacts(["proposal", "done"], ["design", "done"], ["specs", "skipped"], ["tasks", "done"]),
     })
-    expect(okViews(deriveState(fetchOk(skipSpecs)))[0]!.state).toBe("ready-to-apply")
+    expect(okViews(deriveState(fetchOk(skipSpecs), "/proj"))[0]!.state).toBe("ready-to-apply")
   })
 
   test("a pending or missing design document pins the change at drafting", () => {
@@ -82,7 +82,7 @@ describe("deriveState durable ladder", () => {
       taskStatus: "no-tasks",
       artifacts: artifacts(["proposal", "done"], ["specs", "done"], ["tasks", "done"]),
     })
-    expect(okViews(deriveState(fetchOk(pending, absent))).map((view) => view.state)).toEqual(["drafting", "drafting"])
+    expect(okViews(deriveState(fetchOk(pending, absent), "/proj")).map((view) => view.state)).toEqual(["drafting", "drafting"])
   })
 
   test("no tasks with scattered artifacts drafts; a status-less envelope drafts too", () => {
@@ -90,14 +90,12 @@ describe("deriveState durable ladder", () => {
       taskStatus: "no-tasks",
       artifacts: artifacts(["proposal", "done"], ["specs", "ready"], ["tasks", "done"]),
     })
-    expect(okViews(deriveState(fetchOk(partial)))[0]!.state).toBe("drafting")
-    expect(okViews(deriveState(fetchOk(proposal({ taskStatus: "no-tasks", artifacts: [] }))))[0]!.state).toBe("drafting")
+    expect(okViews(deriveState(fetchOk(partial), "/proj"))[0]!.state).toBe("drafting")
+    expect(okViews(deriveState(fetchOk(proposal({ taskStatus: "no-tasks", artifacts: [] })), "/proj"))[0]!.state).toBe("drafting")
   })
 
   test("carries counts and lastModified verbatim", () => {
-    const result = deriveState(
-      fetchOk(proposal({ completedTasks: 3, totalTasks: 7, lastModified: "2021-01-01T00:00:00.000Z" })),
-    )
+    const result = deriveState(fetchOk(proposal({ completedTasks: 3, totalTasks: 7, lastModified: "2021-01-01T00:00:00.000Z" })), "/proj")
     expect(okViews(result)[0]).toEqual({
       name: "add-rate-limit",
       lastModified: "2021-01-01T00:00:00.000Z",
@@ -109,75 +107,77 @@ describe("deriveState durable ladder", () => {
   })
 
   test("an empty fetch is a valid snapshot flagging nothing and carrying no activity", () => {
-    expect(deriveState(fetchOk())).toEqual({ kind: "ok", proposals: [] })
+    expect(deriveState(fetchOk(), "/proj")).toEqual({ kind: "ok", directory: "/proj", proposals: [] })
   })
 
   test("error fetches pass through as the snapshot, ignoring marks and activity", () => {
-    expect(deriveState({ kind: "no-root" }, [mark("add-rate-limit", "archiving")], "exploring")).toEqual({
+    expect(deriveState({ kind: "no-root" }, "/proj", [mark("add-rate-limit", "archiving")], "exploring")).toEqual({
       kind: "no-root",
+      directory: "/proj",
     })
-    expect(deriveState({ kind: "cli-unavailable" }, [mark("add-rate-limit", "archiving")])).toEqual({
+    expect(deriveState({ kind: "cli-unavailable" }, "/proj", [mark("add-rate-limit", "archiving")])).toEqual({
       kind: "cli-unavailable",
+      directory: "/proj",
     })
   })
 })
 
 describe("deriveState mark overlays", () => {
   test("an archiving mark overrides the ladder for its change", () => {
-    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), [mark("add-rate-limit", "archiving")])
+    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), "/proj", [mark("add-rate-limit", "archiving")])
     expect(okViews(result)[0]!.state).toBe("archiving")
   })
 
   test("an applying mark upgrades in-progress work to applying", () => {
-    const result = deriveState(fetchOk(proposal()), [mark("add-rate-limit", "applying")])
+    const result = deriveState(fetchOk(proposal()), "/proj", [mark("add-rate-limit", "applying")])
     expect(okViews(result)[0]!.state).toBe("applying")
   })
 
   test("an applying mark over completed tasks reads ready-for-verification", () => {
-    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), [mark("add-rate-limit", "applying")])
+    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), "/proj", [mark("add-rate-limit", "applying")])
     expect(okViews(result)[0]!.state).toBe("ready-for-verification")
   })
 
   test("a verifying mark reads verifying", () => {
-    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), [mark("add-rate-limit", "verifying")])
+    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" })), "/proj", [mark("add-rate-limit", "verifying")])
     expect(okViews(result)[0]!.state).toBe("verifying")
   })
 
   test("planning marks hold only drafting rows", () => {
     const drafting = proposal({ taskStatus: "no-tasks", artifacts: [] })
-    expect(okViews(deriveState(fetchOk(drafting), [mark("add-rate-limit", "exploring")]))[0]!.state).toBe("exploring")
-    expect(okViews(deriveState(fetchOk(drafting), [mark("add-rate-limit", "proposing")]))[0]!.state).toBe("proposing")
+    expect(okViews(deriveState(fetchOk(drafting), "/proj", [mark("add-rate-limit", "exploring")]))[0]!.state).toBe("exploring")
+    expect(okViews(deriveState(fetchOk(drafting), "/proj", [mark("add-rate-limit", "proposing")]))[0]!.state).toBe("proposing")
   })
 
   test("planning marks yield at ready-to-apply, on both rungs and both phases", () => {
     // in-progress tasks
     for (const phase of ["exploring", "proposing"] as const) {
-      expect(okViews(deriveState(fetchOk(proposal()), [mark("add-rate-limit", phase)]))[0]!.state).toBe("ready-to-apply")
+      expect(okViews(deriveState(fetchOk(proposal()), "/proj", [mark("add-rate-limit", phase)]))[0]!.state).toBe("ready-to-apply")
     }
     // all four planning artifacts done
     const four = proposal({ taskStatus: "no-tasks", artifacts: fourDocs })
     for (const phase of ["exploring", "proposing"] as const) {
-      expect(okViews(deriveState(fetchOk(four), [mark("add-rate-limit", phase)]))[0]!.state).toBe("ready-to-apply")
+      expect(okViews(deriveState(fetchOk(four), "/proj", [mark("add-rate-limit", phase)]))[0]!.state).toBe("ready-to-apply")
     }
   })
 
   test("planning marks yield at ready-to-archive", () => {
     const complete = proposal({ taskStatus: "complete" })
     for (const phase of ["exploring", "proposing"] as const) {
-      expect(okViews(deriveState(fetchOk(complete), [mark("add-rate-limit", phase)]))[0]!.state).toBe("ready-to-archive")
+      expect(okViews(deriveState(fetchOk(complete), "/proj", [mark("add-rate-limit", phase)]))[0]!.state).toBe("ready-to-archive")
     }
   })
 
   test("the newest mark wins a same-proposal conflict, across mark kinds", () => {
     const complete = fetchOk(proposal({ taskStatus: "complete" }))
-    const older = deriveState(complete, [mark("add-rate-limit", "verifying", 10), mark("add-rate-limit", "archiving", 5)])
+    const older = deriveState(complete, "/proj", [mark("add-rate-limit", "verifying", 10), mark("add-rate-limit", "archiving", 5)])
     expect(okViews(older)[0]!.state).toBe("verifying")
-    const newer = deriveState(complete, [mark("add-rate-limit", "verifying", 5), mark("add-rate-limit", "archiving", 10)])
+    const newer = deriveState(complete, "/proj", [mark("add-rate-limit", "verifying", 5), mark("add-rate-limit", "archiving", 10)])
     expect(okViews(newer)[0]!.state).toBe("archiving")
   })
 
   test("only absent marks fall back to the first proposal", () => {
-    const result = deriveState(fetchOk(proposal()), [mark("ghost-change", "archiving")])
+    const result = deriveState(fetchOk(proposal()), "/proj", [mark("ghost-change", "archiving")])
     expect(okViews(result)).toHaveLength(1)
     expect(okViews(result)[0]!.name).toBe("add-rate-limit")
     expect(okViews(result)[0]!.mostCurrent).toBe(true)
@@ -186,74 +186,70 @@ describe("deriveState mark overlays", () => {
 
 describe("deriveState most-current and activity", () => {
   test("with no marks the CLI's newest-first row is flagged", () => {
-    const result = deriveState(
-      fetchOk(proposal({ taskStatus: "complete" }), proposal({ name: "beta", taskStatus: "complete" })),
-    )
+    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" }), proposal({ name: "beta", taskStatus: "complete" })), "/proj")
     expect(okViews(result).map((view) => view.mostCurrent)).toEqual([true, false])
   })
 
   test("the flag follows the newest live bound mark wherever it sits in CLI order", () => {
-    const result = deriveState(
-      fetchOk(proposal({ taskStatus: "complete" }), proposal({ name: "beta", taskStatus: "complete" })),
-      [mark("beta", "verifying")],
-    )
+    const result = deriveState(fetchOk(proposal({ taskStatus: "complete" }), proposal({ name: "beta", taskStatus: "complete" })), "/proj", [mark("beta", "verifying")])
     expect(okViews(result).map((view) => view.mostCurrent)).toEqual([false, true])
   })
 
   test("a newer absent mark does not hide an older matching mark", () => {
-    const result = deriveState(
-      fetchOk(proposal({ name: "add-ci" }), proposal({ name: "add-auth" })),
-      [mark("add-ci", "verifying", 10), mark("ghost-change", "archiving", 20)],
-    )
+    const result = deriveState(fetchOk(proposal({ name: "add-ci" }), proposal({ name: "add-auth" })), "/proj", [mark("add-ci", "verifying", 10), mark("ghost-change", "archiving", 20)])
     expect(okViews(result).map((view) => view.mostCurrent)).toEqual([true, false])
   })
 
   test("an empty fetch with an absent mark flags nothing", () => {
-    expect(deriveState(fetchOk(), [mark("ghost-change", "archiving")])).toEqual({ kind: "ok", proposals: [] })
+    expect(deriveState(fetchOk(), "/proj", [mark("ghost-change", "archiving")])).toEqual({ kind: "ok", directory: "/proj", proposals: [] })
   })
 
   test("a detached activity rides the snapshot once, when given", () => {
-    expect(deriveState(fetchOk(), [], "exploring")).toEqual({ kind: "ok", proposals: [], activity: "exploring" })
-    const withRows = deriveState(fetchOk(proposal()), [], "proposing")
+    expect(deriveState(fetchOk(), "/proj", [], "exploring")).toEqual({ kind: "ok", directory: "/proj", proposals: [], activity: "exploring" })
+    const withRows = deriveState(fetchOk(proposal()), "/proj", [], "proposing")
     expect(withRows).toMatchObject({ kind: "ok", activity: "proposing" })
     expect(okViews(withRows)[0]!.state).toBe("ready-to-apply")
-    expect(deriveState(fetchOk(proposal()))).not.toHaveProperty("activity")
+    expect(deriveState(fetchOk(proposal()), "/proj")).not.toHaveProperty("activity")
   })
 })
 
 describe("isSnapshot", () => {
   test("accepts ok snapshots with or without activity, and both error envelopes", () => {
-    expect(isSnapshot({ kind: "ok", proposals: [] })).toBe(true)
-    expect(isSnapshot({ kind: "ok", proposals: [], activity: "exploring" })).toBe(true)
-    expect(isSnapshot({ kind: "ok", proposals: [], activity: "proposing" })).toBe(true)
-    expect(isSnapshot({ kind: "no-root" })).toBe(true)
-    expect(isSnapshot({ kind: "cli-unavailable" })).toBe(true)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [] })).toBe(true)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], activity: "exploring" })).toBe(true)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], activity: "proposing" })).toBe(true)
+    expect(isSnapshot({ kind: "no-root", directory: "/proj" })).toBe(true)
+    expect(isSnapshot({ kind: "cli-unavailable", directory: "/proj" })).toBe(true)
   })
 
   test("accepts every snapshot variant with or without a worktrunk tier, rejects tier-3", () => {
-    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-1" })).toBe(true)
-    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-2" })).toBe(true)
-    expect(isSnapshot({ kind: "no-root", worktrunk: "tier-1" })).toBe(true)
-    expect(isSnapshot({ kind: "cli-unavailable", worktrunk: "tier-2" })).toBe(true)
-    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-3" })).toBe(false)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], worktrunk: "tier-1" })).toBe(true)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], worktrunk: "tier-2" })).toBe(true)
+    expect(isSnapshot({ kind: "no-root", directory: "/proj", worktrunk: "tier-1" })).toBe(true)
+    expect(isSnapshot({ kind: "cli-unavailable", directory: "/proj", worktrunk: "tier-2" })).toBe(true)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], worktrunk: "tier-3" })).toBe(false)
   })
 
   test("accepts the removal gate flag only as true or absent", () => {
-    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-2", worktrunkRemove: true })).toBe(true)
-    expect(isSnapshot({ kind: "ok", proposals: [] })).toBe(true)
-    expect(isSnapshot({ kind: "ok", proposals: [], worktrunkRemove: false })).toBe(false)
-    expect(isSnapshot({ kind: "ok", proposals: [], worktrunkRemove: "yes" })).toBe(false)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], worktrunk: "tier-2", worktrunkRemove: true })).toBe(true)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [] })).toBe(true)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], worktrunkRemove: false })).toBe(false)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], worktrunkRemove: "yes" })).toBe(false)
   })
 
   test("accepts the blocked-removal hint flag only as true or absent", () => {
-    expect(isSnapshot({ kind: "ok", proposals: [], worktrunk: "tier-2", worktrunkBlocked: true })).toBe(true)
-    expect(isSnapshot({ kind: "no-root", worktrunk: "tier-1", worktrunkBlocked: true })).toBe(true)
-    expect(isSnapshot({ kind: "ok", proposals: [], worktrunkBlocked: false })).toBe(false)
-    expect(isSnapshot({ kind: "ok", proposals: [], worktrunkBlocked: "yes" })).toBe(false)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], worktrunk: "tier-2", worktrunkBlocked: true })).toBe(true)
+    expect(isSnapshot({ kind: "no-root", directory: "/proj", worktrunk: "tier-1", worktrunkBlocked: true })).toBe(true)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], worktrunkBlocked: false })).toBe(false)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], worktrunkBlocked: "yes" })).toBe(false)
   })
 
   test("rejects integration flags and tiers without detection on every snapshot variant", () => {
-    const bases: object[] = [{ kind: "ok", proposals: [] }, { kind: "no-root" }, { kind: "cli-unavailable" }]
+    const bases: object[] = [
+      { kind: "ok", directory: "/proj", proposals: [] },
+      { kind: "no-root", directory: "/proj" },
+      { kind: "cli-unavailable", directory: "/proj" },
+    ]
     for (const base of bases) {
       expect(isSnapshot({ ...base, worktrunk: "tier-3" })).toBe(false)
       expect(isSnapshot({ ...base, worktrunkRemove: true })).toBe(false)
@@ -264,9 +260,16 @@ describe("isSnapshot", () => {
 
   test("rejects malformed kinds, proposals, and activity values", () => {
     expect(isSnapshot(null)).toBe(false)
-    expect(isSnapshot({ kind: "ok" })).toBe(false)
-    expect(isSnapshot({ kind: "ok", proposals: [], activity: "applying" })).toBe(false)
-    expect(isSnapshot({ kind: "ok", proposals: [], activity: "verifying" })).toBe(false)
+    expect(isSnapshot({ kind: "ok", directory: "/proj" })).toBe(false)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], activity: "applying" })).toBe(false)
+    expect(isSnapshot({ kind: "ok", directory: "/proj", proposals: [], activity: "verifying" })).toBe(false)
+  })
+
+  test("provenance is optional, but must be a string when present", () => {
+    // A server predating the stamp omits it; the panel cannot compare such data.
+    expect(isSnapshot({ kind: "ok", proposals: [] })).toBe(true)
+    expect(isSnapshot({ kind: "no-root" })).toBe(true)
+    expect(isSnapshot({ kind: "ok", directory: 7, proposals: [] })).toBe(false)
   })
 })
 
@@ -331,9 +334,10 @@ const STATUS_2_0 = JSON.stringify({
 
 describe("deriveState over the runner", () => {
   test("1.17.0 payloads derive through the join", async () => {
-    const result = deriveState(await openspecRunner({ exec: stubCli(LIST_1_17, STATUS_1_17) }))
+    const result = deriveState(await openspecRunner({ exec: stubCli(LIST_1_17, STATUS_1_17) }), "/proj")
     expect(result).toEqual({
       kind: "ok",
+      directory: "/proj",
       proposals: [
         {
           name: "bare-minimum",
@@ -356,9 +360,10 @@ describe("deriveState over the runner", () => {
   })
 
   test("2.0.0 payloads derive through the join", async () => {
-    const result = deriveState(await openspecRunner({ exec: stubCli(LIST_2_0, STATUS_2_0) }))
+    const result = deriveState(await openspecRunner({ exec: stubCli(LIST_2_0, STATUS_2_0) }), "/proj")
     expect(result).toEqual({
       kind: "ok",
+      directory: "/proj",
       proposals: [
         {
           name: "add-search",

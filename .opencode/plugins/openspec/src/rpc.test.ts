@@ -8,6 +8,7 @@ const eventSchema = openspecRpc.events.updated.schema["~standard"]
 
 const full: Snapshot = {
   kind: "ok",
+  directory: "/proj",
   proposals: [
     { name: "add-ci", lastModified: "2026-12-14", state: "ready-to-apply", completedTasks: 2, totalTasks: 7, mostCurrent: true },
   ],
@@ -26,11 +27,17 @@ describe("rpc snapshot schema (Standard Schema)", () => {
 
   test("an ok value without proposals is rejected", async () => {
     expect(await output.validate({ kind: "ok" })).toHaveProperty("issues")
+    expect(await output.validate({ kind: "ok", directory: "/proj" })).toHaveProperty("issues")
   })
 
-  test("no-root and cli-unavailable pass through", async () => {
+  test("a snapshot from a server predating the stamp passes through without a directory", async () => {
+    expect(await output.validate({ kind: "ok", proposals: [] })).toEqual({ value: { kind: "ok", proposals: [] } })
     expect(await output.validate({ kind: "no-root" })).toEqual({ value: { kind: "no-root" } })
-    expect(await output.validate({ kind: "cli-unavailable" })).toEqual({ value: { kind: "cli-unavailable" } })
+  })
+
+  test("no-root and cli-unavailable pass through with their directory", async () => {
+    expect(await output.validate({ kind: "no-root", directory: "/proj" })).toEqual({ value: { kind: "no-root", directory: "/proj" } })
+    expect(await output.validate({ kind: "cli-unavailable", directory: "/proj" })).toEqual({ value: { kind: "cli-unavailable", directory: "/proj" } })
   })
 
   test("non-objects are rejected", async () => {
