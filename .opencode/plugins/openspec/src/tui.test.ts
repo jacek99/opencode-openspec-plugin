@@ -17,8 +17,9 @@ const view = (overrides: Partial<ProposalView>): ProposalView => ({
   ...overrides,
 })
 
-const okSnapshot = (name: string): Snapshot => ({
+const okSnapshot = (name: string, directory: string = "/tmp/opencode/project"): Snapshot => ({
   kind: "ok",
+  directory,
   proposals: [view({ name, mostCurrent: true })],
 })
 
@@ -129,7 +130,7 @@ describe("createSnapshotStore", () => {
     rpc.emit(okSnapshot("pre-move"), ownLocation)
     expect(store.snapshot()).toEqual(okSnapshot("pre-move"))
     current = { directory: "/tmp/opencode/project.worktree" as LocationRef["directory"] }
-    const moved = { ...okSnapshot("post-move"), worktrunk: "tier-2" as const }
+    const moved = { ...okSnapshot("post-move", "/tmp/opencode/project.worktree"), worktrunk: "tier-2" as const }
     rpc.emit(moved, current)
     expect(store.snapshot()).toEqual(moved)
     rpc.emit(okSnapshot("foreign"), foreignLocation)
@@ -140,7 +141,7 @@ describe("createSnapshotStore", () => {
   test("get() dispatches to the current directory after the location changes", async () => {
     let current = ownLocation
     const seen: Array<LocationRef | undefined> = []
-    const moved = { ...okSnapshot("moved"), worktrunk: "tier-2" as const }
+    const moved = { ...okSnapshot("moved", "/tmp/opencode/project.worktree"), worktrunk: "tier-2" as const }
     let gate = false
     const store = createSnapshotStore(
       {
@@ -166,14 +167,14 @@ describe("createSnapshotStore", () => {
     let current = { directory: "/tmp/opencode/project.feature-x" as LocationRef["directory"] }
     const store = createSnapshotStore(rpc, { getLocation: () => current })
     // The worktree's snapshot legitimately opened the gate; its event superseded the initial get.
-    const worktreeSnapshot = { ...okSnapshot("feature-x"), worktrunk: "tier-2" as const, worktrunkRemove: true as const }
+    const worktreeSnapshot = { ...okSnapshot("feature-x", "/tmp/opencode/project.feature-x"), worktrunk: "tier-2" as const, worktrunkRemove: true as const }
     rpc.emit(worktreeSnapshot, current)
     expect(store.snapshot()).toEqual(worktreeSnapshot)
     // Session moved home: the post-removal event comes from the OLD location's instance
     // (rejected below), and the stable home snapshot emits nothing — only a fresh get
     // can clear the label.
     current = ownLocation
-    rpc.emit({ ...okSnapshot("worktree-gone"), worktrunk: "tier-2" as const, worktrunkRemove: true as const }, { directory: "/tmp/opencode/project.feature-x" as LocationRef["directory"] })
+    rpc.emit({ ...okSnapshot("worktree-gone", "/tmp/opencode/project.feature-x"), worktrunk: "tier-2" as const, worktrunkRemove: true as const }, { directory: "/tmp/opencode/project.feature-x" as LocationRef["directory"] })
     expect(store.snapshot()).toEqual(worktreeSnapshot)
     store.refresh()
     rpc.resolveGet(okSnapshot("home"))
@@ -196,9 +197,9 @@ describe("createSnapshotStore", () => {
     store.refresh()
     expect(resolvers.length).toBe(2)
     resolvers[0]!(okSnapshot("stale"))
-    resolvers[1]!(okSnapshot("fresh"))
+    resolvers[1]!(okSnapshot("fresh", "/tmp/opencode/project.feature-x"))
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(store.snapshot()).toEqual(okSnapshot("fresh"))
+    expect(store.snapshot()).toEqual(okSnapshot("fresh", "/tmp/opencode/project.feature-x"))
   })
 
   test("refresh() while a same-directory get is in flight dispatches no duplicate get", async () => {
@@ -241,7 +242,7 @@ describe("createSnapshotStore", () => {
 
   test("without a competing update, the get() result initializes the signal", async () => {
     const rpc = fakeRpc()
-    const store = createSnapshotStore(rpc)
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation })
     rpc.resolveGet(okSnapshot("only"))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(store.snapshot()).toEqual(okSnapshot("only"))
@@ -265,13 +266,82 @@ describe("createSnapshotStore", () => {
     expect(store.snapshot()).toEqual(okSnapshot("located"))
   })
 
-  test("a malformed get result never reaches the signal", async () => {
-    const store = createSnapshotStore({
-      get: () => Promise.resolve({ kind: "ok" }),
-      events: { on: () => () => {} },
-    })
+  test("a malformed get result never reaches the signal and is retried", async () => {
+    const values = [{ kind: "ok" }, okSnapshot("good")]
+    let calls = 0
+    const store = createSnapshotStore(
+      {
+        get: () => {
+          const value = values[Math.min(calls, values.length - 1)]
+          calls++
+          return Promise.resolve(value)
+        },
+        events: { on: () => () => {} },
+      },
+      { getLocation: () => ownLocation, retryMs: 1 },
+    )
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(store.snapshot()).toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(calls).toBe(2)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("good"))
+  })
+
+  test("a get result from another directory is discarded and retried", async () => {
+    const resolvers: Array<(value: unknown) => void> = []
+    let current: LocationRef = { directory: "/tmp/opencode/project.worktree" as LocationRef["directory"] }
+    const store = createSnapshotStore(
+      {
+        get: () => new Promise<unknown>((resolve) => resolvers.push(resolve)),
+        events: { on: () => () => {} },
+      },
+      { getLocation: () => current, retryMs: 1 },
+    )
+    resolvers[0]!(okSnapshot("stale-home"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(resolvers.length).toBe(2)
+    resolvers[1]!(okSnapshot("moved-in", "/tmp/opencode/project.worktree"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("moved-in", "/tmp/opencode/project.worktree"))
+  })
+
+  test("a matching updated event ends the retry cycle after a discarded get, and a later mismatched get does not replace it", async () => {
+    const rpc = fakeRpc()
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation, retryMs: 1 })
+    rpc.resolveGet(okSnapshot("other-project", "/tmp/opencode/other"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toBeNull()
+    rpc.emit(okSnapshot("from-event"), ownLocation)
+    expect(store.snapshot()).toEqual(okSnapshot("from-event"))
+    // A sidebar re-mount refreshes: a mismatched get must not replace the event's data.
+    store.refresh()
+    rpc.resolveGet(okSnapshot("other-project", "/tmp/opencode/other"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("from-event"))
+    store.unsubscribe()
+  })
+
+  test("a get resolving while the panel's directory is unknown applies as before", async () => {
+    const rpc = fakeRpc()
+    let current: LocationRef | undefined
+    const store = createSnapshotStore(rpc, { getLocation: () => current })
+    rpc.resolveGet(okSnapshot("located"))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(okSnapshot("located"))
+    store.unsubscribe()
+  })
+
+  test("a snapshot without provenance applies; the panel cannot compare it", async () => {
+    const rpc = fakeRpc()
+    const store = createSnapshotStore(rpc, { getLocation: () => ownLocation })
+    const legacy: Snapshot = { kind: "ok", proposals: [view({ name: "legacy", mostCurrent: true })] }
+    rpc.resolveGet(legacy)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.snapshot()).toEqual(legacy)
+    store.unsubscribe()
   })
 
   test("a malformed event payload is ignored; a later valid event still populates", () => {
@@ -314,7 +384,7 @@ describe("createSnapshotStore", () => {
         },
         events: { on: () => () => {} },
       },
-      { retryMs: 1 },
+      { getLocation: () => ownLocation, retryMs: 1 },
     )
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(store.snapshot()).toEqual(okSnapshot("late"))

@@ -654,28 +654,29 @@ describe("stamp", () => {
     const harness = makeTriggerHarness()
     let list: readonly { directory: string; strategy?: string }[] = [{ directory: CANONICAL }]
     const service = createWorktrunkTrigger({ ...harness.deps, worktreeList: () => Promise.resolve(list) })
-    const stamped: Snapshot = await service.stamp({ kind: "ok", proposals: [] })
-    expect(stamped).toEqual({ kind: "ok", proposals: [], worktrunk: "tier-2" })
+    const stamped: Snapshot = await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })
+    expect(stamped).toEqual({ kind: "ok", directory: "/proj", proposals: [], worktrunk: "tier-2" })
     // A tier change between stamps flows through (task 4.1).
     list = [{ directory: CANONICAL, strategy: "worktrunk" }]
-    const reTier = await service.stamp({ kind: "no-root", worktrunk: "tier-2" })
-    expect(reTier).toEqual({ kind: "no-root", worktrunk: "tier-1" })
+    const reTier = await service.stamp({ kind: "no-root", directory: "/proj", worktrunk: "tier-2" })
+    expect(reTier).toEqual({ kind: "no-root", directory: "/proj", worktrunk: "tier-1" })
   })
   test("tier 3 and toggle-off omit the field and strip a stale one", async () => {
     const harness = makeTriggerHarness({ wtOnPath: () => false })
     const service = createWorktrunkTrigger(harness.deps)
-    expect(await service.stamp({ kind: "no-root", worktrunk: "tier-2" })).toEqual<Snapshot>({ kind: "no-root" })
+    expect(await service.stamp({ kind: "no-root", directory: "/proj", worktrunk: "tier-2" })).toEqual<Snapshot>({ kind: "no-root", directory: "/proj" })
     const enabled = await service.toggle()
     expect(enabled).toBe(false)
-    expect(await service.stamp({ kind: "ok", proposals: [] })).toEqual({ kind: "ok", proposals: [] })
+    expect(await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })).toEqual({ kind: "ok", directory: "/proj", proposals: [] })
   })
   test("toggling back on restores the field without a restart", async () => {
     const harness = makeTriggerHarness()
     const service = createWorktrunkTrigger(harness.deps)
     await service.toggle()
     await service.toggle()
-    expect(await service.stamp({ kind: "cli-unavailable" })).toEqual<Snapshot>({
+    expect(await service.stamp({ kind: "cli-unavailable", directory: "/proj" })).toEqual<Snapshot>({
       kind: "cli-unavailable",
+      directory: "/proj",
       worktrunk: "tier-2",
     })
   })
@@ -690,8 +691,8 @@ describe("stamp", () => {
         return Promise.resolve([{ directory: CANONICAL }])
       },
     })
-    await service.stamp({ kind: "ok", proposals: [] })
-    await service.stamp({ kind: "ok", proposals: [] })
+    await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })
+    await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })
     expect(listCalls).toBe(1)
   })
 })
@@ -704,11 +705,12 @@ describe("toggle persistence", () => {
     const service = createWorktrunkTrigger(harness.deps)
     // priming reads the stored value; stamps never re-read (seed-once)
     await service.prime()
-    expect(await service.stamp({ kind: "ok", proposals: [] })).toEqual({ kind: "ok", proposals: [] })
+    expect(await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })).toEqual({ kind: "ok", directory: "/proj", proposals: [] })
     expect(await service.toggle()).toBe(true)
     expect(harness.saved).toEqual([["worktrunk:/repo", '{"enabled":true}']])
-    expect(await service.stamp({ kind: "ok", proposals: [] })).toEqual<Snapshot>({
+    expect(await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })).toEqual<Snapshot>({
       kind: "ok",
+      directory: "/proj",
       proposals: [],
       worktrunk: "tier-2",
     })
@@ -720,7 +722,7 @@ describe("toggle persistence", () => {
     const service = createWorktrunkTrigger(harness.deps)
     expect(await service.toggle()).toBe(false)
     expect(harness.warns).toEqual([["OpenSpec worktrunk toggle save failed", expect.any(Error)]])
-    expect(await service.stamp({ kind: "ok", proposals: [] })).toEqual({ kind: "ok", proposals: [] })
+    expect(await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })).toEqual({ kind: "ok", directory: "/proj", proposals: [] })
   })
   test("an unreadable seed keeps the default enabled", async () => {
     const harness = makeTriggerHarness({
@@ -728,8 +730,9 @@ describe("toggle persistence", () => {
     })
     const service = createWorktrunkTrigger(harness.deps)
     await service.prime()
-    expect(await service.stamp({ kind: "ok", proposals: [] })).toEqual<Snapshot>({
+    expect(await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })).toEqual<Snapshot>({
       kind: "ok",
+      directory: "/proj",
       proposals: [],
       worktrunk: "tier-2",
     })
@@ -790,8 +793,8 @@ describe("no wt fallback", () => {
     const service = createWorktrunkTrigger(harness.deps)
 
     await service.prime()
-    const stale: Snapshot = { kind: "ok", proposals: [], worktrunk: "tier-2", worktrunkRemove: true, worktrunkBlocked: true }
-    expect(await service.stamp(stale)).toEqual({ kind: "ok", proposals: [] })
+    const stale: Snapshot = { kind: "ok", directory: "/proj", proposals: [], worktrunk: "tier-2", worktrunkRemove: true, worktrunkBlocked: true }
+    expect(await service.stamp(stale)).toEqual({ kind: "ok", directory: "/proj", proposals: [] })
     expect(await service.toggle()).toBe(false)
     service.trigger("ses_1", newChangeCommand)
     await Bun.sleep(0)
@@ -815,10 +818,10 @@ describe("no wt fallback", () => {
     const harness = makeTriggerHarness({ wtOnPath: () => detected, reclassifyMs: 60000 })
     const service = createWorktrunkTrigger(harness.deps)
     await service.prime()
-    expect(gateFields(await service.stamp({ kind: "ok", proposals: [] })).worktrunk).toBe("tier-2")
+    expect(gateFields(await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })).worktrunk).toBe("tier-2")
 
     detected = false
-    expect(await service.stamp({ kind: "ok", proposals: [] })).toEqual({ kind: "ok", proposals: [] })
+    expect(await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })).toEqual({ kind: "ok", directory: "/proj", proposals: [] })
     service.trigger("ses_1", newChangeCommand)
     await Bun.sleep(0)
     expect(harness.spawns).toEqual([])
@@ -940,14 +943,14 @@ describe("removal gate", () => {
   test("opens when the recorded change is absent from the active list", async () => {
     const harness = worktreeHarness()
     const service = createWorktrunkTrigger(harness.deps)
-    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    const stamped = await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })
     expect(gateFields(stamped).worktrunkRemove).toBe(true)
     expect(gateFields(stamped).worktrunk).toBe("tier-2")
   })
   test("stays closed while the change is active", async () => {
     const harness = worktreeHarness()
     const service = createWorktrunkTrigger(harness.deps)
-    const stamped = await service.stamp({ kind: "ok", proposals: [{ name: "sidebar-tweak" }] })
+    const stamped = await service.stamp({ kind: "ok", directory: "/proj", proposals: [{ name: "sidebar-tweak" }] })
     expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
     expect(gateFields(stamped).worktrunkBlocked).toBeUndefined()
     expect(gateFields(stamped).worktrunk).toBe("tier-2")
@@ -955,19 +958,19 @@ describe("removal gate", () => {
   test("never opens without a record", async () => {
     const harness = makeTriggerHarness({ directory: WT_DIR })
     const service = createWorktrunkTrigger(harness.deps)
-    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    const stamped = await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })
     expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
   })
   test("a corrupt record reads as unrecorded", async () => {
     const harness = worktreeHarness({ storageGet: () => Promise.resolve("not json") })
     const service = createWorktrunkTrigger(harness.deps)
-    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    const stamped = await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })
     expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
   })
   test("a record whose directory is gone is cleared and never gates", async () => {
     const harness = worktreeHarness({ directoryExists: () => false })
     const service = createWorktrunkTrigger(harness.deps)
-    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    const stamped = await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })
     expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
     expect(harness.cleared).toEqual([`worktrunk:record:${WT_DIR}`])
   })
@@ -981,20 +984,20 @@ describe("removal gate", () => {
     ]
     for (const stdout of outputs) {
       const service = createWorktrunkTrigger(worktreeHarness({ gitStatus: gitFake(stdout).exec }).deps)
-      const stamped = await service.stamp({ kind: "ok", proposals: [] })
+      const stamped = await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })
       expect(gateFields(stamped).worktrunkRemove).toBeUndefined()
       expect(gateFields(stamped).worktrunkBlocked).toBe(true)
     }
   })
   test("a deleted remote branch counts as pushed and opens the gate", async () => {
     const service = createWorktrunkTrigger(worktreeHarness({ gitStatus: gitFake("## feature/x...origin/feature/x [gone]\n").exec }).deps)
-    const stamped = await service.stamp({ kind: "ok", proposals: [] })
+    const stamped = await service.stamp({ kind: "ok", directory: "/proj", proposals: [] })
     expect(gateFields(stamped).worktrunkRemove).toBe(true)
     expect(gateFields(stamped).worktrunkBlocked).toBeUndefined()
   })
   test("git status runs in the recorded worktree once the change is archived", async () => {
     const git = gitFake()
-    await createWorktrunkTrigger(worktreeHarness({ gitStatus: git.exec }).deps).stamp({ kind: "ok", proposals: [] })
+    await createWorktrunkTrigger(worktreeHarness({ gitStatus: git.exec }).deps).stamp({ kind: "ok", directory: "/proj", proposals: [] })
     expect(git.calls).toEqual([{ args: ["status", "--porcelain=v1", "--branch", "--untracked-files=normal"], cwd: WT_DIR }])
   })
   test("git status never runs while the change is active, unrecorded, or the directory is gone", async () => {
@@ -1012,21 +1015,21 @@ describe("removal gate", () => {
   })
   test("a nonzero or rejected git status keeps the gate closed; a rejection also logs", async () => {
     const failing = createWorktrunkTrigger(worktreeHarness({ gitStatus: gitFake("", 128).exec }).deps)
-    expect(gateFields(await failing.stamp({ kind: "ok", proposals: [] })).worktrunkBlocked).toBe(true)
+    expect(gateFields(await failing.stamp({ kind: "ok", directory: "/proj", proposals: [] })).worktrunkBlocked).toBe(true)
     const rejecting = worktreeHarness({ gitStatus: () => Promise.reject(new Error("git not found")) })
-    const stamped = await createWorktrunkTrigger(rejecting.deps).stamp({ kind: "ok", proposals: [] })
+    const stamped = await createWorktrunkTrigger(rejecting.deps).stamp({ kind: "ok", directory: "/proj", proposals: [] })
     expect(gateFields(stamped).worktrunkBlocked).toBe(true)
     expect(rejecting.warns.map(([message]) => message)).toContain("OpenSpec worktrunk git status failed")
   })
   test("a stale blocked hint is stripped once the gate opens", async () => {
-    const stamped = await createWorktrunkTrigger(worktreeHarness().deps).stamp({ kind: "ok", proposals: [], worktrunkBlocked: true })
+    const stamped = await createWorktrunkTrigger(worktreeHarness().deps).stamp({ kind: "ok", directory: "/proj", proposals: [], worktrunkBlocked: true })
     expect(gateFields(stamped).worktrunkRemove).toBe(true)
     expect("worktrunkBlocked" in stamped).toBe(false)
   })
   test("an inactive integration strips every gate field", async () => {
     const harness = worktreeHarness({ wtOnPath: () => false })
     const service = createWorktrunkTrigger(harness.deps)
-    const stamped = await service.stamp({ kind: "ok", proposals: [], worktrunkRemove: true, worktrunkBlocked: true })
+    const stamped = await service.stamp({ kind: "ok", directory: "/proj", proposals: [], worktrunkRemove: true, worktrunkBlocked: true })
     expect("worktrunkRemove" in stamped).toBe(false)
     expect("worktrunkBlocked" in stamped).toBe(false)
     expect("worktrunk" in stamped).toBe(false)

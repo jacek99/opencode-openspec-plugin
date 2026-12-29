@@ -68,6 +68,8 @@ export default Plugin.define({
       poller = startPoller({
         // The service daemon's cwd is $HOME, not the project — every CLI spawn is pinned to it.
         fetch: () => openspecRunner({ cwd: ctx.location.directory, status }),
+        // Stamped into every snapshot; the TUI adopts only data from its own directory.
+        directory: ctx.location.directory,
         loadMarks: () =>
           Effect.runPromise(
             ctx.storage.get(marksKey).pipe(

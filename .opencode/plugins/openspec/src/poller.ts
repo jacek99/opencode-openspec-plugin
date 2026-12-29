@@ -47,6 +47,8 @@ const parseStoredMarks = (value: unknown): StoredSessionMarks["marks"] | undefin
 }
 
 export type PollerOptions = {
+  // Stamped into every snapshot; panels adopt only data from their own directory.
+  directory: string
   fetch?: Fetch
   schedule?: Schedule
   intervalMs?: number
@@ -82,6 +84,7 @@ export type StoredSessionMarks = { version: 1; marks: Record<string, SessionMark
  * before it publishes, so a row mid-apply never flips to its durable label.
  */
 export function startPoller({
+  directory,
   fetch = openspecRunner,
   schedule = scheduleTimeout,
   intervalMs = POLL_INTERVAL_MS,
@@ -165,7 +168,7 @@ export function startPoller({
   // Emit current truth: the last fetch re-derived with live marks. No-op before the first cycle.
   const emitCurrent = (): void => {
     if (lastFetch === undefined) return
-    void publish(deriveState(lastFetch, liveMarks(), activity()))
+    void publish(deriveState(lastFetch, directory, liveMarks(), activity()))
   }
 
   const noteMutation = (sessionID: string): void => {
@@ -216,7 +219,7 @@ export function startPoller({
   // Fallback scope for an unparseable name: every row the durable ladder currently shows as ready to archive.
   const readyToArchiveNames = (): string[] => {
     if (lastFetch?.kind !== "ok") return []
-    const snapshot = deriveState(lastFetch)
+    const snapshot = deriveState(lastFetch, directory)
     return snapshot.kind === "ok"
       ? snapshot.proposals
           .filter((proposal) => proposal.state === "ready-to-archive")
@@ -254,7 +257,7 @@ export function startPoller({
         if (now() - touched > ARCHIVE_MARK_TTL_MS) archiveMarks.delete(name)
       }
       lastFetch = fetchResult
-      await publish(deriveState(fetchResult, liveMarks(), activity()))
+      await publish(deriveState(fetchResult, directory, liveMarks(), activity()))
       resolveReady()
     } finally {
       inFlight = false
